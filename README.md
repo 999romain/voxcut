@@ -2,6 +2,35 @@
 
 **VoxCut** est une application web complète (**Next.js App Router + TypeScript + Playwright + Remotion + Whisper.cpp**) qui génère automatiquement des vidéos dynamiques de style documentaire / montage *match-cut* d'articles de presse (style *Vox*, *Brut*, *Konbini*) à partir d'une **phrase** ou d'un **extrait musical synchronisé mot-à-mot** — sans avoir besoin de fichier `.lrc`.
 
+<p align="center">
+  <img src="./docs/images/studio-text-mode.png" alt="VoxCut Studio — Mode Texte & Documentaire 16:9" width="100%" />
+</p>
+
+---
+
+## Aperçu du Studio & Rendu Match-Cut
+
+<table>
+  <tr>
+    <td width="68%" align="center" valign="top">
+      <img src="./docs/images/studio-audio-sync.png" alt="Mode Musique & Synchronisation Vocale 9:16" width="100%" />
+      <br />
+      <sub><strong>Mode Musique (Sync 9:16)</strong> — Trimmer <code>WaveSurfer.js</code>, Auto-Pilot 1 clic, Player Remotion temps réel et barre de paroles active.</sub>
+    </td>
+    <td width="32%" align="center" valign="top">
+      <img src="./docs/images/match-cut-demo.gif" alt="Aperçu animé du rendu Match-Cut 60 fps" width="100%" />
+      <br />
+      <sub><strong>Rendu Match-Cut (extrait MP4)</strong> — Enchaînement centré sur les mots surlignés avec animations caméra variées.</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="./docs/images/sync-editor.png" alt="Éditeur de synchronisation et Mini IA éditoriale" width="92%" />
+  <br />
+  <sub><strong>Éditeur de synchronisation &amp; Mini IA</strong> — Groupage lisible par séquences, détection automatique des intros/pauses instrumentales et réglages temps réel.</sub>
+</p>
+
 ---
 
 ## Fonctionnalités principales
@@ -106,7 +135,9 @@ npx tsx scripts/test-audio-pipeline.ts   # Teste FFmpeg + Whisper.cpp de bout en
 ```text
 voxcut/
 ├── AGENTS.md / CLAUDE.md       # Contexte & règles techniques pour agents IA
-├── docs/ARCHITECTURE.md        # Schémas de flux et détails mathématiques
+├── docs/
+│   ├── ARCHITECTURE.md         # Schémas de flux et détails mathématiques
+│   └── images/                 # Captures du Studio et aperçu GIF pour le README
 ├── data/                       # Stockage local ignoré par Git (projets, captures, MP4, whisper.cpp)
 ├── public/
 │   ├── sfx/                    # Effets sonores WAV (Stabilo + clic)
