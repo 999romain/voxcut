@@ -1,5 +1,7 @@
 export type VideoFormat = "16:9" | "9:16";
 
+export type VideoFps = 30 | 60;
+
 export type ProjectMode = "text" | "audio";
 
 export type TokenMode = "smart" | "words" | "lines";
@@ -124,6 +126,8 @@ export interface SyncedWordItem {
 
 export interface ProjectSettings {
   format: VideoFormat;
+  /** Output framerate: 60fps (ultra-fluid) or 30fps (2x faster MP4 export) */
+  fps?: VideoFps;
   /** Cuts per minute (40 - 180 BPM; e.g. 90 BPM = 0.67s per word) */
   bpm: number;
   /** Hex color for the Stabilo highlighter */
@@ -233,6 +237,7 @@ export const DEFAULT_FRAMING: FramingAdjustment = {
 
 export const DEFAULT_SETTINGS: ProjectSettings = {
   format: "16:9",
+  fps: 60,
   bpm: 85,
   highlighterColor: "#FFE838",
   highlighterOpacity: 0.78,
@@ -246,15 +251,22 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   autoSplitOnFail: true,
 };
 
+export function getProjectFps(
+  settings?: Partial<ProjectSettings> | null
+): VideoFps {
+  return settings?.fps === 30 ? 30 : 60;
+}
+
 export function getWordDurationInFrames(
   bpm: number,
-  overrideSec?: number
+  overrideSec?: number,
+  fps: VideoFps = VIDEO_FPS
 ): number {
   const sec =
     overrideSec && overrideSec > 0.15
       ? overrideSec
       : Math.max(0.28, Math.min(2.5, 60 / Math.max(30, bpm)));
-  return Math.max(18, Math.round(sec * VIDEO_FPS));
+  return Math.max(Math.round(fps * 0.3), Math.round(sec * fps));
 }
 
 export function getTotalDurationInFrames(
@@ -263,16 +275,17 @@ export function getTotalDurationInFrames(
   mode: ProjectMode = "text",
   audio?: AudioTrackConfig
 ): number {
+  const fps = getProjectFps(settings);
   if (mode === "audio" && audio?.trimmedDurationSec && audio.trimmedDurationSec > 0.2) {
-    return Math.max(VIDEO_FPS, Math.ceil(audio.trimmedDurationSec * VIDEO_FPS));
+    return Math.max(fps, Math.ceil(audio.trimmedDurationSec * fps));
   }
   const readyWords = words.filter((w) => w.status === "ready" && w.imageUrl && w.bbox);
   if (readyWords.length === 0) {
-    return VIDEO_FPS * 3;
+    return fps * 3;
   }
   return readyWords.reduce(
     (sum, word) =>
-      sum + getWordDurationInFrames(settings.bpm, word.durationOverrideSec),
+      sum + getWordDurationInFrames(settings.bpm, word.durationOverrideSec, fps),
     0
   );
 }

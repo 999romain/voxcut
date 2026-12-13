@@ -177,9 +177,12 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
   const direction = clipIndex % 2 === 0 ? 1 : -1;
   const safeDur = Math.max(1, durationInFrames);
 
-  // For tactile stop-motion choreography, quantize camera timing to 15fps steps (every 4 frames at 60fps)
+  // For tactile stop-motion choreography, quantize camera timing to 15fps steps
+  const stopMotionStep = Math.max(1, Math.round(fps / 15));
   const motionFrame =
-    motion === "stop-motion" ? Math.floor(frame / 4) * 4 : frame;
+    motion === "stop-motion"
+      ? Math.floor(frame / stopMotionStep) * stopMotionStep
+      : frame;
 
   const entrySpring = spring({
     fps,
@@ -365,7 +368,7 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
 
     case "stop-motion": {
       // Archival 15fps stepped collage cadence (tactile Vox/Arte magazine feel)
-      const stepIdx = Math.floor(frame / 4);
+      const stepIdx = Math.floor(frame / stopMotionStep);
       const microWobble = ((stepIdx % 3) - 1) * 0.42 * intensity;
       deltaScale = interpolate(
         motionFrame,
@@ -387,10 +390,18 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
 
   // Smooth Stabilo highlighter sweep matched to spoken phrase duration
   const highlightStartFrame = Math.max(0, highlightDelayFrames);
-  const availableFrames = Math.max(8, durationInFrames - highlightStartFrame);
+  const minHlFrames = Math.max(4, Math.round(fps * 0.13));
+  const maxDefaultHlFrames = Math.max(9, Math.round(fps * 0.3));
+  const availableFrames = Math.max(
+    minHlFrames,
+    durationInFrames - highlightStartFrame
+  );
   const highlightDuration = highlightSweepFrames
-    ? Math.max(8, Math.min(availableFrames, highlightSweepFrames))
-    : Math.min(Math.max(8, Math.round(availableFrames * 0.42)), 18);
+    ? Math.max(minHlFrames, Math.min(availableFrames, highlightSweepFrames))
+    : Math.min(
+        Math.max(minHlFrames, Math.round(availableFrames * 0.42)),
+        maxDefaultHlFrames
+      );
 
   const highlightProgress = interpolate(
     frame,
@@ -404,11 +415,14 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
   );
 
   // Secondary underline / second pass for "double-pass" highlighter style
+  const secondPassLag = Math.max(2, Math.round(fps * 0.065));
   const secondPassProgress = interpolate(
     frame,
     [
-      highlightStartFrame + 4,
-      highlightStartFrame + 4 + Math.max(8, Math.round(highlightDuration * 0.85)),
+      highlightStartFrame + secondPassLag,
+      highlightStartFrame +
+        secondPassLag +
+        Math.max(minHlFrames, Math.round(highlightDuration * 0.85)),
     ],
     [0, 1],
     {
@@ -429,9 +443,10 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
       : 1;
 
   // Tactile paper flash only on punchy cuts (push-in / snap-tilt) for natural variety
+  const flashFrames = Math.max(2, Math.round(fps * 0.05));
   const cutFlashOpacity =
     motion === "push-in" || motion === "snap-tilt"
-      ? interpolate(frame, [0, 3], [0.13, 0], {
+      ? interpolate(frame, [0, flashFrames], [0.13, 0], {
           extrapolateLeft: "clamp",
           extrapolateRight: "clamp",
         })
@@ -512,18 +527,6 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
             }}
           />
 
-          {/* Subtle archival warmth wash across the page */}
-          <div
-            style={{
-              position: "absolute",
-              inset: 0,
-              background:
-                "linear-gradient(135deg, rgba(247, 241, 227, 0.08) 0%, rgba(220, 210, 190, 0.04) 100%)",
-              mixBlendMode: "multiply",
-              pointerEvents: "none",
-            }}
-          />
-
           {/* Organic Stabilo SVG Highlight Stroke (3 varied styles) */}
           <div
             style={{
@@ -596,12 +599,12 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
         </div>
       </div>
 
-      {/* Editorial Vignette focusing attention on the match-cut center */}
+      {/* Editorial Vignette + subtle archival warmth (viewport-sized so Chromium never blends offscreen pixels) */}
       <AbsoluteFill
         style={{
           pointerEvents: "none",
           background:
-            "radial-gradient(ellipse 68% 62% at 50% 50%, rgba(10,10,12,0) 34%, rgba(10,10,12,0.28) 76%, rgba(8,8,10,0.62) 100%)",
+            "linear-gradient(135deg, rgba(247, 241, 227, 0.06) 0%, rgba(220, 210, 190, 0.03) 100%), radial-gradient(ellipse 68% 62% at 50% 50%, rgba(10,10,12,0) 34%, rgba(10,10,12,0.28) 76%, rgba(8,8,10,0.62) 100%)",
         }}
       />
 

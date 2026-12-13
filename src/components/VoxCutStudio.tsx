@@ -26,17 +26,18 @@ import {
 import { tokenizeInput } from "@/lib/scraper/tokenizer";
 import {
   DEFAULT_SETTINGS,
+  getProjectFps,
   getTotalDurationInFrames,
   getWordDurationInFrames,
   HIGHLIGHTER_PRESETS,
   VIDEO_DIMENSIONS,
-  VIDEO_FPS,
   type AnimationStyle,
   type FramingAdjustment,
   type ProjectData,
   type ProjectMode,
   type ProjectSettings,
   type TokenMode,
+  type VideoFps,
 } from "@/types/project";
 import { AudioTrimmerPanel } from "./AudioTrimmerPanel";
 import {
@@ -417,6 +418,8 @@ export function VoxCutStudio() {
     [project?.words]
   );
 
+  const projectFps = getProjectFps(settings);
+
   // Track which word is currently playing in Remotion Player (only updates React state on word boundary!)
   const handlePlayerFrameChange = useCallback(
     (frame: number) => {
@@ -428,9 +431,9 @@ export function VoxCutStudio() {
 
       if (isAudioMode) {
         const currentSec =
-          frame / VIDEO_FPS - (project.audio?.syncOffsetMs ?? 0) / 1000;
+          frame / projectFps - (project.audio?.syncOffsetMs ?? 0) / 1000;
         const anticipationSec =
-          (project.audio?.highlightAnticipationMs ?? 75) / 1000;
+          (project.audio?.highlightAnticipationMs ?? 120) / 1000;
         const silenceMode = project.audio?.silenceMode ?? "fade";
         const silenceThreshold = project.audio?.silenceThresholdSec ?? 0.45;
 
@@ -455,7 +458,11 @@ export function VoxCutStudio() {
       } else {
         let cursor = 0;
         for (const w of readyWords) {
-          const dur = getWordDurationInFrames(settings.bpm, w.durationOverrideSec);
+          const dur = getWordDurationInFrames(
+            settings.bpm,
+            w.durationOverrideSec,
+            projectFps
+          );
           if (frame >= cursor && frame < cursor + dur) {
             activeId = w.id;
             break;
@@ -469,7 +476,7 @@ export function VoxCutStudio() {
         setActivePlaybackWordId(activeId);
       }
     },
-    [project, readyWords, settings.bpm]
+    [project, readyWords, settings.bpm, projectFps]
   );
 
   const handleSelectWord = useCallback(
@@ -485,7 +492,8 @@ export function VoxCutStudio() {
           const offsetSec = (project.audio?.syncOffsetMs ?? 0) / 1000;
           const targetFrame = Math.max(
             0,
-            Math.round((found.startTimeSec + offsetSec) * VIDEO_FPS) + 4
+            Math.round((found.startTimeSec + offsetSec) * projectFps) +
+              Math.max(2, Math.round(projectFps * 0.06))
           );
           previewRef.current?.seekToFrame(targetFrame);
         }
@@ -496,13 +504,19 @@ export function VoxCutStudio() {
       for (const w of project.words) {
         if (w.status !== "ready" || !w.imageUrl || !w.bbox) continue;
         if (w.id === wordId) {
-          previewRef.current?.seekToFrame(startFrame + 16);
+          previewRef.current?.seekToFrame(
+            startFrame + Math.round(projectFps * 0.26)
+          );
           break;
         }
-        startFrame += getWordDurationInFrames(settings.bpm, w.durationOverrideSec);
+        startFrame += getWordDurationInFrames(
+          settings.bpm,
+          w.durationOverrideSec,
+          projectFps
+        );
       }
     },
-    [project, settings.bpm]
+    [project, settings.bpm, projectFps]
   );
 
   const handleCardRegenerate = useCallback(
@@ -528,7 +542,7 @@ export function VoxCutStudio() {
     effectiveMode,
     project?.audio
   );
-  const totalSec = (totalFrames / VIDEO_FPS).toFixed(1);
+  const totalSec = (totalFrames / projectFps).toFixed(1);
   const dims = VIDEO_DIMENSIONS[settings.format];
 
   const hasAudioWords = Boolean(
@@ -595,6 +609,17 @@ export function VoxCutStudio() {
             <span>{settings.format}</span>
             <span className="text-zinc-600">·</span>
             <span>{dims.width}×{dims.height}</span>
+            <span className="text-zinc-600">·</span>
+            <button
+              type="button"
+              onClick={() =>
+                updateSettings({ fps: projectFps === 60 ? 30 : 60 })
+              }
+              title="Basculer 30 fps (export 2× plus rapide) / 60 fps (ultra-fluide)"
+              className="rounded bg-white/[0.06] px-1.5 py-0.5 text-zinc-200 transition hover:bg-white/15"
+            >
+              {projectFps}fps
+            </button>
             <span className="text-zinc-600">·</span>
             <span>{totalSec}s</span>
           </div>
@@ -921,6 +946,33 @@ export function VoxCutStudio() {
                     </div>
                   </>
                 )}
+
+                <div>
+                  <span className="mb-1.5 block text-[11px] text-zinc-400">
+                    Fluidité export (FPS)
+                  </span>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-zinc-950 p-1">
+                    {(
+                      [
+                        { id: 30, label: "30 fps · Rapide (2×)" },
+                        { id: 60, label: "60 fps · Fluide" },
+                      ] as { id: VideoFps; label: string }[]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateSettings({ fps: opt.id })}
+                        className={`rounded-md py-1.5 text-[11px] font-medium transition ${
+                          projectFps === opt.id
+                            ? "bg-white/12 text-white"
+                            : "text-zinc-500 hover:text-zinc-300"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
                 <div>
                   <span className="mb-1.5 block text-[11px] text-zinc-400">

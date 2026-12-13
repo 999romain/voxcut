@@ -86,7 +86,7 @@ function cleanSpokenWord(raw: string): string {
     .trim();
 }
 
-function computeLyricsOverlap(
+export function computeLyricsOverlap(
   words: SyncedWordItem[],
   referenceLyrics?: string
 ): number | null {
@@ -399,6 +399,17 @@ async function fallbackPlainWhisperText(
   }
 }
 
+function buildSafeWhisperPrompt(language?: string): string {
+  // IMPORTANT: In whisper.cpp, `--prompt` represents text ALREADY spoken BEFORE the clip.
+  // - Passing the clip's own lyrics into `--prompt` makes Whisper skip the opening lines or loop on ad-libs.
+  // - Omitting `--prompt` triggers YouTube "*Musique de fin de vidéo*" hallucination loops on loud beats.
+  // - Ending `--prompt` with a period "." can prematurely terminate decoding.
+  // A short neutral prompt with NO trailing punctuation produces fast (~2s), accurate word-level DTW timestamps!
+  return language === "en"
+    ? "Sung song lyrics without music tags"
+    : "Paroles chantées en français sans balises";
+}
+
 async function transcribeViaLocalWhisperCpp(params: {
   audioPath: string;
   language?: string;
@@ -419,19 +430,10 @@ async function transcribeViaLocalWhisperCpp(params: {
 
   await ensureLocalWhisperReady(model);
 
-  const effectivePrompt = (
-    referenceLyrics?.trim() ||
-    promptHint?.trim() ||
-    (language === "en"
-      ? "Sung song lyrics without music tags"
-      : "Paroles chantées en français sans balises")
-  )
-    .replace(/\r?\n+/g, ", ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const effectivePrompt = buildSafeWhisperPrompt(language);
 
   const additionalArgs: [string, string][] = [
-    ["--prompt", effectivePrompt.slice(0, 380)],
+    ["--prompt", effectivePrompt],
     ["--suppress-regex", "[\\*\\[\\]\\(\\)♪♫]"],
   ];
 
@@ -474,7 +476,10 @@ async function transcribeViaLocalWhisperCpp(params: {
 
   for (let i = 1; i < dtwStartsSec.length; i++) {
     if (dtwStartsSec[i] < dtwStartsSec[i - 1] + 0.03) {
-      dtwStartsSec[i] = dtwStartsSec[i - 1] + 0.06;
+      dtwStartsSec[i] = Math.min(
+        clipDurationSec - 0.05,
+        dtwStartsSec[i - 1] + 0.05
+      );
     }
   }
 
@@ -549,8 +554,10 @@ export async function transcribeAudioWords(params: {
   language?: string;
   referenceLyrics?: string;
   originalFilename?: string;
+  originalDurationSec?: number;
   trimStartSec?: number;
   trimEndSec?: number;
+  disableLrclibSyncRescue?: boolean;
 }): Promise<TranscribeResult> {
   const {
     whisperWavPath,
@@ -558,39 +565,99 @@ export async function transcribeAudioWords(params: {
     language,
     referenceLyrics,
     originalFilename,
+    originalDurationSec,
     trimStartSec = 0,
     trimEndSec = trimStartSec + clipDurationSec,
+    disableLrclibSyncRescue = false,
   } = params;
 
   // Step 1: Fast background LRCLIB lookup using the uploaded filename (e.g. "Cléopâtre - Tiakola")
+  // CRITICAL: Only trust LRCLIB synced timestamps if the track duration matches the uploaded audio
+  // within ±6s — otherwise it's a different YouTube edit/clip with shifted verses!
   let lrclibSyncedLrc: string | undefined;
   let lrclibExcerptText: string | undefined;
+  let lrclibDurationMatched = false;
 
   const trackQuery = extractTrackQueryFromFilename(originalFilename);
-  if (trackQuery && trackQuery.length >= 3) {
+  if (!disableLrclibSyncRescue && trackQuery && trackQuery.length >= 3) {
     try {
       const hits = await Promise.race([
         searchLrclibLyrics(trackQuery),
         new Promise<never[]>((resolve) => setTimeout(() => resolve([]), 2800)),
       ]);
-      const withSynced = hits.find((h) => Boolean(h.syncedLyrics?.trim()));
-      const best = withSynced ?? hits[0];
-      if (best?.syncedLyrics) {
-        lrclibSyncedLrc = best.syncedLyrics;
+
+      const queryTokens = trackQuery
+        .split(/\s+/)
+        .map(normalizeAlpha)
+        .filter((t) => t.length >= 2);
+
+      // Filter hits that actually match the track/artist query
+      const matchingHits = hits.filter((h) => {
+        if (queryTokens.length === 0) return true;
+        const hay = normalizeAlpha(`${h.artistName ?? ""} ${h.trackName ?? ""}`);
+        const matched = queryTokens.filter((qt) => hay.includes(qt)).length;
+        return matched >= Math.max(1, Math.ceil(queryTokens.length * 0.5));
+      });
+
+      const candidates = matchingHits.length > 0 ? matchingHits : [];
+
+      // Prefer a synced hit whose duration matches originalDurationSec closely (±6s)
+      const syncedHits = candidates.filter((h) => Boolean(h.syncedLyrics?.trim()));
+      const bestSynced =
+        originalDurationSec && originalDurationSec > 10
+          ? syncedHits
+              .filter(
+                (h) =>
+                  typeof h.duration === "number" &&
+                  Math.abs(h.duration - originalDurationSec) <= 6
+              )
+              .sort(
+                (a, b) =>
+                  Math.abs((a.duration ?? 0) - originalDurationSec) -
+                  Math.abs((b.duration ?? 0) - originalDurationSec)
+              )[0]
+          : syncedHits[0];
+
+      if (bestSynced?.syncedLyrics) {
+        lrclibDurationMatched = true;
+        lrclibSyncedLrc = bestSynced.syncedLyrics;
         lrclibExcerptText = extractLrcExcerptPlainText(
-          best.syncedLyrics,
+          bestSynced.syncedLyrics,
           trimStartSec,
           trimEndSec
         );
-      } else if (best?.plainLyrics && !referenceLyrics?.trim()) {
-        lrclibExcerptText = best.plainLyrics.slice(0, 400);
+      } else if (syncedHits.length > 0 && originalDurationSec) {
+        // Duration didn't match (e.g. YouTube clip/extended rip): NEVER slice timestamps from wrong version!
+        console.log(
+          `[VoxCut Audio] LRCLIB ignoré pour synchro (durée audio ${originalDurationSec.toFixed(0)}s vs LRCLIB ${syncedHits[0].duration}s — version différente).`
+        );
       }
     } catch {
       // Ignore LRCLIB network errors cleanly
     }
   }
 
-  const effectiveLyrics = referenceLyrics?.trim() || lrclibExcerptText || undefined;
+  const userRefLyrics = referenceLyrics?.trim() || undefined;
+  const effectiveLyrics =
+    userRefLyrics || (lrclibDurationMatched ? lrclibExcerptText : undefined);
+
+  // If the user explicitly supplied reference lyrics, make sure any LRCLIB excerpt actually agrees with them!
+  const allowLrclibRescue =
+    !disableLrclibSyncRescue &&
+    Boolean(lrclibSyncedLrc) &&
+    lrclibDurationMatched &&
+    (!userRefLyrics ||
+      !lrclibExcerptText ||
+      (computeLyricsOverlap(
+        lrclibExcerptText.split(/\s+/).map((w, i) => ({
+          id: `chk_${i}`,
+          word: w,
+          start: i,
+          end: i + 1,
+          selected: true,
+        })),
+        userRefLyrics
+      ) ?? 0) >= 0.25);
 
   // Step 2: Try Cloud Whisper (Groq / OpenAI) if configured, otherwise Local Whisper.cpp Metal
   let result: TranscribeResult | null = null;
@@ -632,15 +699,16 @@ export async function transcribeAudioWords(params: {
       audioPath: whisperWavPath,
       language,
       referenceLyrics: effectiveLyrics,
-      promptHint: lrclibExcerptText,
+      promptHint: lrclibDurationMatched ? lrclibExcerptText : undefined,
       clipDurationSec,
-      skipNoTimestampFallback: Boolean(lrclibSyncedLrc),
+      skipNoTimestampFallback: allowLrclibRescue,
     });
   }
 
-  // Step 3: If Whisper hallucinated on heavy autotune/instrumentals (or missed the real lyrics),
-  // rescue cleanly with exact LRCLIB synced lyrics for [trimStartSec, trimEndSec]!
+  // Step 3: If Whisper hallucinated on heavy autotune/instrumentals (or missed the verified lyrics),
+  // rescue cleanly with exact duration-matched LRCLIB synced lyrics for [trimStartSec, trimEndSec]!
   if (
+    allowLrclibRescue &&
     lrclibSyncedLrc &&
     looksLikeWhisperHallucination(result.words, clipDurationSec, effectiveLyrics)
   ) {
@@ -664,6 +732,6 @@ export async function transcribeAudioWords(params: {
 
   return {
     ...result,
-    detectedLyrics: lrclibExcerptText,
+    detectedLyrics: lrclibDurationMatched ? lrclibExcerptText : undefined,
   };
 }

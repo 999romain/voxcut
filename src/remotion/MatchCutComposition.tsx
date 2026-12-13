@@ -110,6 +110,7 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
       return { startSec, endSec };
     });
 
+    const minCutGapFrames = Math.max(2, Math.round(fps / 15));
     const cutFrames: number[] = [];
     for (let i = 0; i < timing.length; i++) {
       const desired = Math.max(
@@ -119,7 +120,7 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
       if (i === 0) {
         cutFrames.push(desired);
       } else {
-        cutFrames.push(Math.max(cutFrames[i - 1] + 4, desired));
+        cutFrames.push(Math.max(cutFrames[i - 1] + minCutGapFrames, desired));
       }
     }
 
@@ -162,12 +163,15 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
           if (silenceMode === "fade" && gapAfterWordSec >= silenceThresholdSec) {
             // Brief natural reading tail (180ms mid-song, 280ms on outro) then smooth fade into dark paper breather
             const tailSec = isLast ? 0.28 : 0.18;
-            const desiredFadeFrames = isLast ? 14 : 9;
+            const desiredFadeFrames = Math.max(
+              4,
+              Math.round((isLast ? 0.23 : 0.15) * fps)
+            );
             const endWithTailFrame = Math.min(
               hardNextFrame,
               Math.round((curEndSec + tailSec) * fps) + desiredFadeFrames
             );
-            if (endWithTailFrame - from >= 10) {
+            if (endWithTailFrame - from >= Math.max(5, Math.round(fps * 0.16))) {
               clipEndFrame = endWithTailFrame;
               fadeOutFrames = Math.min(
                 desiredFadeFrames,
@@ -176,14 +180,16 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
             }
           }
 
-          const clipFrames = Math.max(4, clipEndFrame - from);
+          const clipFrames = Math.max(minCutGapFrames, clipEndFrame - from);
           const spokenFrames = Math.round(
             Math.max(0.15, curEndSec - timing[idx].startSec) * fps
           );
-          // Punchy highlighter sweep synced to vocal delivery so words read cleanly on the downbeat
+          // Punchy highlighter sweep synced to vocal delivery (~130ms..400ms across 30fps & 60fps)
+          const minSweepFrames = Math.max(4, Math.round(fps * 0.13));
+          const maxSweepFrames = Math.max(10, Math.round(fps * 0.4));
           const highlightSweepFrames = Math.max(
-            8,
-            Math.min(24, Math.round(spokenFrames * 0.5))
+            minSweepFrames,
+            Math.min(maxSweepFrames, Math.round(spokenFrames * 0.5))
           );
 
           return (
@@ -223,7 +229,8 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
         {readyWords.map((capture, idx) => {
           const clipFrames = getWordDurationInFrames(
             settings.bpm,
-            capture.durationOverrideSec
+            capture.durationOverrideSec,
+            fps === 30 ? 30 : 60
           );
           return (
             <Series.Sequence

@@ -3,7 +3,11 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { bundle } from "@remotion/bundler";
-import { renderMedia, selectComposition } from "@remotion/renderer";
+import {
+  openBrowser,
+  renderMedia,
+  selectComposition,
+} from "@remotion/renderer";
 import { chromium } from "playwright";
 import type { MatchCutCompositionProps } from "@/types/project";
 import {
@@ -184,77 +188,95 @@ export async function startProjectMp4Render(
         showCrosshair: false,
       };
 
+      const renderStartMs = Date.now();
       const browserOpts = resolveRemotionBrowser();
+      const chromiumOptions =
+        process.platform === "darwin" ? { gl: "angle" as const } : undefined;
 
-      const composition = await selectComposition({
-        serveUrl,
-        id: "MatchCutVideo",
-        inputProps: inputProps as unknown as Record<string, unknown>,
+      // Open one headless browser and reuse it for both metadata & frame rendering
+      const browser = await openBrowser("chrome", {
         browserExecutable: browserOpts.browserExecutable,
         chromeMode: browserOpts.chromeMode,
+        chromiumOptions,
       });
 
-      const rendersDir = getRendersDir(projectId);
-      await fs.mkdir(rendersDir, { recursive: true });
-      const outputFilename = `voxcut-${projectId}-${Date.now().toString(36)}.mp4`;
-      const outputPath = path.join(rendersDir, outputFilename);
+      try {
+        const composition = await selectComposition({
+          serveUrl,
+          id: "MatchCutVideo",
+          inputProps: inputProps as unknown as Record<string, unknown>,
+          puppeteerInstance: browser,
+        });
 
-      await mutateProject(projectId, (p) => {
-        p.render.status = "rendering";
-        p.render.progress = 12;
-      });
+        const rendersDir = getRendersDir(projectId);
+        await fs.mkdir(rendersDir, { recursive: true });
+        const outputFilename = `voxcut-${projectId}-${Date.now().toString(36)}.mp4`;
+        const outputPath = path.join(rendersDir, outputFilename);
 
-      let lastReportedProgress = 12;
-      const renderConcurrency = Math.max(
-        2,
-        Math.min(4, Math.floor(os.cpus().length / 2))
-      );
+        await mutateProject(projectId, (p) => {
+          p.render.status = "rendering";
+          p.render.progress = 12;
+        });
 
-      console.log(
-        `[VoxCut Render] Rendu ${composition.width}x${composition.height} (${composition.durationInFrames} frames @ ${composition.fps}fps, concurrency=${renderConcurrency})...`
-      );
+        let lastReportedProgress = 12;
+        const envConcurrency = Number(process.env.VOXCUT_RENDER_CONCURRENCY);
+        const renderConcurrency =
+          Number.isFinite(envConcurrency) && envConcurrency >= 1
+            ? Math.min(12, Math.floor(envConcurrency))
+            : Math.max(4, Math.min(10, os.cpus().length - 1));
 
-      await renderMedia({
-        composition,
-        serveUrl,
-        codec: "h264",
-        pixelFormat: "yuv420p",
-        crf: 14,
-        x264Preset: "medium",
-        imageFormat: "png",
-        concurrency: renderConcurrency,
-        browserExecutable: browserOpts.browserExecutable,
-        chromeMode: browserOpts.chromeMode,
-        outputLocation: outputPath,
-        inputProps: inputProps as unknown as Record<string, unknown>,
-        onProgress: ({ progress }) => {
-          const pct = Math.min(
-            99,
-            Math.max(12, Math.round(12 + progress * 87))
-          );
-          if (pct - lastReportedProgress >= 4) {
-            lastReportedProgress = pct;
-            void mutateProject(projectId, (p) => {
-              p.render.status = "rendering";
-              p.render.progress = pct;
-            });
-          }
-        },
-      });
+        console.log(
+          `[VoxCut Render] Rendu ${composition.width}x${composition.height} (${composition.durationInFrames} frames @ ${composition.fps}fps, concurrency=${renderConcurrency}, gl=${chromiumOptions?.gl ?? "default"}, hwAccel=if-possible)...`
+        );
 
-      const outputUrl = buildRenderAssetUrl(projectId, outputFilename);
-      console.log(`[VoxCut Render] Export MP4 terminé : ${outputPath}`);
+        await renderMedia({
+          composition,
+          serveUrl,
+          codec: "h264",
+          pixelFormat: "yuv420p",
+          hardwareAcceleration: "if-possible",
+          videoBitrate: "14M",
+          imageFormat: "jpeg",
+          jpegQuality: 95,
+          concurrency: renderConcurrency,
+          chromiumOptions,
+          puppeteerInstance: browser,
+          outputLocation: outputPath,
+          inputProps: inputProps as unknown as Record<string, unknown>,
+          onProgress: ({ progress }) => {
+            const pct = Math.min(
+              99,
+              Math.max(12, Math.round(12 + progress * 87))
+            );
+            if (pct - lastReportedProgress >= 2) {
+              lastReportedProgress = pct;
+              void mutateProject(projectId, (p) => {
+                p.render.status = "rendering";
+                p.render.progress = pct;
+              });
+            }
+          },
+        });
 
-      await mutateProject(projectId, (p) => {
-        p.render = {
-          status: "done",
-          progress: 100,
-          outputFilename,
-          outputUrl,
-          startedAt: p.render.startedAt,
-          finishedAt: new Date().toISOString(),
-        };
-      });
+        const elapsedSec = ((Date.now() - renderStartMs) / 1000).toFixed(1);
+        const outputUrl = buildRenderAssetUrl(projectId, outputFilename);
+        console.log(
+          `[VoxCut Render] Export MP4 terminé en ${elapsedSec}s : ${outputPath}`
+        );
+
+        await mutateProject(projectId, (p) => {
+          p.render = {
+            status: "done",
+            progress: 100,
+            outputFilename,
+            outputUrl,
+            startedAt: p.render.startedAt,
+            finishedAt: new Date().toISOString(),
+          };
+        });
+      } finally {
+        await browser.close({ silent: true }).catch(() => {});
+      }
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Erreur de rendu Remotion MP4";

@@ -76,13 +76,14 @@ export async function POST(
       endSec: clampedEnd,
     });
 
-    // Step 2: Hybrid word-level transcription (Whisper + automatic LRCLIB synced rescue for heavy music/autotune)
+    // Step 2: Hybrid word-level transcription (Whisper + duration-verified LRCLIB synced rescue)
     const transcription = await transcribeAudioWords({
       whisperWavPath,
       clipDurationSec: trimResult.durationSec,
       language: language || "fr",
       referenceLyrics,
       originalFilename: project.audio.originalName,
+      originalDurationSec: project.audio.originalDurationSec,
       trimStartSec: clampedStart,
       trimEndSec: clampedEnd,
     });

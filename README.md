@@ -41,9 +41,10 @@
 
 ### 2. Mode Musique & Synchronisation Vocale (sans `.lrc`)
 - **Import & Audio Trimmer visuel (`wavesurfer.js`) :** import de fichiers locaux (`MP3`, `WAV`, `FLAC`, `M4A`, `OGG`) ou d'un lien audio direct, sélection précise de la plage (`début` / `fin`) sur l'onde sonore avec pré-écoute en boucle et bouton **1 clic `✨ Créer la vidéo synchronisée`** (enchaînant automatiquement découpe, synchro, Mini IA et captures).
-- **Découpe FFmpeg + Synchronisation vocale DTW hybride :**
+- **Découpe FFmpeg + Synchronisation vocale DTW & Alignement forcé (0 mot perdu) :**
   - Découpe propre à partir de `0.0s` via les binaires `ffmpeg` / `ffprobe` embarqués par Remotion (aucune installation système requise).
-  - Transcription mot-à-mot en **local sur Apple Silicon Metal (`whisper.cpp`)** utilisant l'alignement acoustique **DTW (`t_dtw`)** avec avance d'attaque (`-90 ms`), amorçage automatique **LRCLIB**, détection d'hallucinations par recouvrement lexical et secours automatique sur les vrais timestamps `[mm:ss.xx]` LRCLIB (compensés `-120 ms` pour le temps de réaction).
+  - Transcription mot-à-mot en **local sur Apple Silicon Metal (`whisper.cpp`)** utilisant l'alignement acoustique **DTW (`t_dtw`)** avec avance d'attaque (`-90 ms`), vérification stricte de durée **LRCLIB (`±6 s`)** pour ignorer les versions clip/YouTube décalées et secours automatique `lrclib-sync` (`-120 ms`) si la durée correspond.
+  - **Aligneur forcé semi-global par ancres :** quand tu colles tes paroles exactes (ou via LRCLIB), tous les mots entre deux ancres Whisper sont intégralement conservés (0 mot perdu, 0 hallucination), les ad-libs entre parenthèses `(rah)`, `(sale, sale…)` sont ignorés proprement, les élisions/phonétiques françaises (`d'pression`, `Regarde`, `aisance`) sont reconnues, et un recalibrage automatique Whisper se déclenche si les mots précédents ne correspondaient pas.
   - Accélération cloud optionnelle via `GROQ_API_KEY` (`whisper-large-v3-turbo`) ou `OPENAI_API_KEY` (`whisper-1`).
 - **Mini IA de découpage éditorial lisible :**
   - Regroupe les mots en séquences naturelles de **2 à 4 mots (~1 s à 1,7 s/plan)** pour éviter tout clignotement illisible, conserve les expressions idiomatiques (*« l'appât du gain »*, *« monde d'aujourd'hui »*), infère un **Thème presse** cohérent et génère les requêtes de recherche.
@@ -59,10 +60,10 @@
 - Capture master `1440×810` à **`deviceScaleFactor: 3`** (`4320×2430` PNG sans perte) + mini-vignette JPEG (~20 Ko).
 - **Auto-Split intelligent & secours presse d'archive :** redécoupe uniquement les longues phrases introuvables (`≥ 4 mots` ou `≥ 1,55 s`) sur leurs timestamps exacts, et bascule en dernier recours sur une coupure de presse éditoriale locale (`archive.presse`) pour un taux de réussite de **100 %**.
 
-### 4. Moteur Vidéo Programmatique Remotion (`60 fps`)
+### 4. Moteur Vidéo Programmatique Remotion (`30 / 60 fps` accéléré GPU)
 - Verrouillage mathématique **Match-Cut** : chaque mot/groupe surligné reste aligné au pixel près au centre focal d'un plan à l'autre.
 - **6 chorégraphies caméra variées** (`push-in`, `pull-back`, `pan-glide`, `snap-tilt`, `depth-sweep`, `stop-motion` 15 fps) + **3 styles de Stabilo organiques** (`chisel-sweep`, `double-pass`, `ink-stamp`) pour ne jamais répéter la même animation, avec sélecteur de style (`Variée / Cinéma doux / Stop-Motion / Classique`) et grain papier GPU 12 fps.
-- Prévisualisation temps réel via `@remotion/player`, presets rapides (**Docu / Dynamique / Épuré**), ajustements de cadrage par plan et **export MP4 H.264 60 fps (`crf: 14`, `yuv420p`)** via `@remotion/renderer`.
+- Prévisualisation temps réel via `@remotion/player`, presets rapides (**Docu / Dynamique / Épuré**), ajustements de cadrage par plan et **export MP4 H.264 haute vitesse (`30 fps` ou `60 fps`, `yuv420p`)** via `@remotion/renderer` avec compositing **GPU ANGLE/Metal**, encodage matériel **Apple VideoToolbox** (`hardwareAcceleration: "if-possible"`), capture de frames `jpegQuality: 95` et réutilisation du navigateur headless.
 
 ---
 
@@ -110,6 +111,7 @@ L'application fonctionne **100 % gratuitement sans aucune clé API**. Les variab
 | `GEMINI_API_KEY` | Mini IA de découpage éditorial via `gemini-2.5-flash` | *(Mini IA locale)* |
 | `VOXCUT_WHISPER_MODEL` | Modèle local `whisper.cpp` (`tiny`, `base`, `small`, `medium`) | `small` |
 | `VOXCUT_CONCURRENCY` | Nombre maximal d'onglets Playwright simultanés | `3` |
+| `VOXCUT_RENDER_CONCURRENCY` | Nombre de workers Chromium pour le rendu MP4 Remotion | `CPU - 1` (max `10`) |
 | `VOXCUT_BASE_URL` | URL locale utilisée par `@remotion/renderer` pour charger les assets | `http://localhost:3000` |
 
 ---

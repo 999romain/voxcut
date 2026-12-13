@@ -4,9 +4,9 @@ import React, { useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { Player, type PlayerRef } from "@remotion/player";
 import { MatchCutComposition } from "@/remotion/MatchCutComposition";
 import {
+  getProjectFps,
   getTotalDurationInFrames,
   VIDEO_DIMENSIONS,
-  VIDEO_FPS,
   type AudioTrackConfig,
   type MatchCutCompositionProps,
   type ProjectMode,
@@ -37,6 +37,7 @@ export const RemotionPreview = React.memo(
       const playerRef = useRef<PlayerRef>(null);
 
       const dims = VIDEO_DIMENSIONS[settings.format];
+      const projectFps = getProjectFps(settings);
       const durationInFrames = useMemo(
         () => getTotalDurationInFrames(words, settings, mode, audio),
         [words, settings, mode, audio]
@@ -93,7 +94,7 @@ export const RemotionPreview = React.memo(
               durationInFrames={durationInFrames}
               compositionWidth={dims.width}
               compositionHeight={dims.height}
-              fps={VIDEO_FPS}
+              fps={projectFps}
               controls
               loop
               clickToPlay

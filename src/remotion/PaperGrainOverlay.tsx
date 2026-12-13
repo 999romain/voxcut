@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, useCurrentFrame } from "remotion";
+import { AbsoluteFill, useCurrentFrame, useVideoConfig } from "remotion";
 
 interface PaperGrainOverlayProps {
   enabled: boolean;
@@ -8,9 +8,9 @@ interface PaperGrainOverlayProps {
 }
 
 /**
- * GPU-composited stop-motion paper grain texture (steps at 12fps on a 60fps timeline).
+ * GPU-composited stop-motion paper grain texture (steps at ~12fps on both 30fps and 60fps timelines).
  * Uses a pre-baked 256x256 tileable PNG shifted via translate3d instead of CPU feTurbulence
- * so the Remotion Player stays silky-smooth at 60fps.
+ * so both the Remotion Player and headless MP4 export stay fast.
  */
 export const PaperGrainOverlay: React.FC<PaperGrainOverlayProps> = ({
   enabled,
@@ -18,9 +18,11 @@ export const PaperGrainOverlay: React.FC<PaperGrainOverlayProps> = ({
   opacity = 0.12,
 }) => {
   const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
   if (!enabled) return null;
 
-  const step = Math.floor(frame / 5);
+  const grainStepFrames = Math.max(1, Math.round(fps / 12));
+  const step = Math.floor(frame / grainStepFrames);
   const shiftX = -((step * 47) % 192);
   const shiftY = -((step * 71) % 192);
 

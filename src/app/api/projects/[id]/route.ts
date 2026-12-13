@@ -10,6 +10,7 @@ const UpdateSettingsSchema = z.object({
   settings: z
     .object({
       format: z.enum(["16:9", "9:16"]).optional(),
+      fps: z.union([z.literal(30), z.literal(60)]).optional(),
       bpm: z.number().min(30).max(200).optional(),
       highlighterColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
       highlighterOpacity: z.number().min(0.25).max(1).optional(),

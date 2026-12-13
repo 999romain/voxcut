@@ -2,6 +2,7 @@ import React from "react";
 import { Composition } from "remotion";
 import {
   DEFAULT_SETTINGS,
+  getProjectFps,
   getTotalDurationInFrames,
   VIDEO_DIMENSIONS,
   VIDEO_FPS,
@@ -28,6 +29,7 @@ export const RemotionRoot: React.FC = () => {
         calculateMetadata={({ props }) => {
           const format = props.settings?.format ?? "16:9";
           const dims = VIDEO_DIMENSIONS[format] ?? VIDEO_DIMENSIONS["16:9"];
+          const fps = getProjectFps(props.settings);
           const durationInFrames = getTotalDurationInFrames(
             props.words ?? [],
             props.settings ?? DEFAULT_SETTINGS,
@@ -36,7 +38,7 @@ export const RemotionRoot: React.FC = () => {
           );
           return {
             durationInFrames,
-            fps: VIDEO_FPS,
+            fps,
             width: dims.width,
             height: dims.height,
           };

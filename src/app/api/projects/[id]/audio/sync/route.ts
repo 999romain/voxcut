@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { syncAndCaptureSelectedWords } from "@/lib/audio/audioProjectRunner";
@@ -5,7 +7,11 @@ import {
   alignAndGroupByLyricsLines,
   alignLyricsToTimestamps,
 } from "@/lib/audio/lyricsMatcher";
-import { loadProject, mutateProject } from "@/lib/storage/projectStore";
+import {
+  computeLyricsOverlap,
+  transcribeAudioWords,
+} from "@/lib/audio/transcribeService";
+import { getAudioDir, loadProject, mutateProject } from "@/lib/storage/projectStore";
 import type { SyncedWordItem } from "@/types/project";
 
 export const runtime = "nodejs";
@@ -84,12 +90,54 @@ export async function POST(
           : existingScreenshotMap.get(w.id),
     }));
 
+    let refreshedRawWords: SyncedWordItem[] | undefined;
+    let refreshedProvider: "groq" | "openai" | "whisper-cpp" | "lrclib-sync" | undefined;
+
     if (applyLyricsMatch && referenceLyrics?.trim() && nextSyncedWords.length > 0) {
-      // Align against raw ungrouped Whisper words if available so line grouping is exact!
-      const alignmentSource =
-        groupByLyricsLines && project.rawSyncedWords?.length
-          ? project.rawSyncedWords
-          : nextSyncedWords;
+      // Always align against raw ungrouped Whisper words if available so zero words are lost
+      let alignmentSource = project.rawSyncedWords?.length
+        ? project.rawSyncedWords
+        : nextSyncedWords;
+
+      // Self-heal: if stored raw words don't match the user's pasted lyrics at all (e.g. a previously
+      // shifted auto-LRCLIB slice), immediately re-run Whisper on the trimmed WAV seeded with the user's
+      // exact lyrics so we get true acoustic anchor timestamps!
+      const overlap = computeLyricsOverlap(alignmentSource, referenceLyrics);
+      const isStaleLrclib =
+        project.audio?.transcriptionProvider === "lrclib-sync" &&
+        overlap !== null &&
+        overlap < 0.55;
+      if (
+        ((overlap !== null && overlap < 0.32) || isStaleLrclib) &&
+        project.audio?.trimmedFilename
+      ) {
+        const audioDir = getAudioDir(id);
+        const wavName = project.audio.trimmedFilename
+          .replace(/^trimmed-/, "whisper-")
+          .replace(/\.mp3$/i, ".wav");
+        const wavPath = path.join(audioDir, wavName);
+        if (existsSync(wavPath)) {
+          try {
+            console.log(
+              `[VoxCut Sync] Recalibrage Whisper sur vos paroles exactes (overlap précédent ${Math.round(overlap * 100)}%)...`
+            );
+            const reTranscribed = await transcribeAudioWords({
+              whisperWavPath: wavPath,
+              clipDurationSec: project.audio.trimmedDurationSec ?? 15,
+              language: project.audio.language || "fr",
+              referenceLyrics,
+              disableLrclibSyncRescue: true,
+            });
+            if (reTranscribed.words.length >= 2) {
+              alignmentSource = reTranscribed.words;
+              refreshedRawWords = reTranscribed.words;
+              refreshedProvider = reTranscribed.provider;
+            }
+          } catch (err) {
+            console.warn("[VoxCut Sync] Recalibrage Whisper ignoré :", err);
+          }
+        }
+      }
 
       nextSyncedWords = groupByLyricsLines
         ? alignAndGroupByLyricsLines(
@@ -104,7 +152,13 @@ export async function POST(
     await mutateProject(id, (p) => {
       p.mode = "audio";
       p.syncedWords = nextSyncedWords;
+      if (refreshedRawWords) {
+        p.rawSyncedWords = refreshedRawWords;
+      }
       if (p.audio) {
+        if (refreshedProvider) {
+          p.audio.transcriptionProvider = refreshedProvider;
+        }
         if (referenceLyrics !== undefined) p.audio.referenceLyrics = referenceLyrics;
         if (highlightAnticipationMs !== undefined) {
           p.audio.highlightAnticipationMs = highlightAnticipationMs;

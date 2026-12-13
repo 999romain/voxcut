@@ -17,8 +17,8 @@ flowchart LR
     API_S --> PW
     PW -->|"Auto-Split si introuvable"| PW
     PW -->|"PNG 3x + Thumb JPG + JSON"| STORE["data/projects/[id]/"]
-    STORE -->|"GET /api/assets (Range 206)"| PLAYER["@remotion/player (Live 60fps)"]
-    STORE -->|"POST /api/projects/[id]/render"| RENDER["@remotion/renderer (MP4 H.264 60fps)"]
+    STORE -->|"GET /api/assets (Range 206)"| PLAYER["@remotion/player (Live 30/60fps)"]
+    STORE -->|"POST /api/projects/[id]/render"| RENDER["@remotion/renderer (MP4 H.264 GPU/VideoToolbox)"]
 ```
 
 ---
@@ -48,12 +48,11 @@ flowchart TD
     A["Audio brut (MP3/WAV/FLAC/M4A)"] --> B["FFmpeg Trim [start..end] -> 0.0s"]
     B --> C1["trimmed.mp3 (192k stereo)"]
     B --> C2["whisper-16k.wav (16kHz mono PCM)"]
-    A -->|"Nom de fichier nettoyé"| L["LRCLIB Lookup (~150ms)"]
-    C2 --> W["Whisper (Groq / OpenAI / whisper.cpp Metal)"]
-    L -->|"--prompt extrait exact"| W
+    A -->|"Nom de fichier + durée (±6s)"| L["LRCLIB Lookup vérifié (~150ms)"]
+    C2 --> W["Whisper (Groq / OpenAI / whisper.cpp Metal, prompt neutre)"]
     W --> H{"Hallucination détectée ?"}
-    H -->|"Oui + LRCLIB sync"| R["Secours LRCLIB Sync [trimStart..trimEnd]"]
-    H -->|"Non"| M["Mots horodatés + alignement orthographique"]
+    H -->|"Oui + LRCLIB durée ±6s"| R["Secours LRCLIB Sync [trimStart..trimEnd]"]
+    H -->|"Non"| M["Aligneur forcé semi-global par ancres (0 mot perdu)"]
     R --> M
     M --> AI["Mini IA (planEditorialCuts)"]
     AI -->|"Groupes 1-3 mots + idiomes + thème"| CAP["Playwright Capture (strictPhrase)"]
@@ -61,9 +60,10 @@ flowchart TD
     SPLIT --> CAP
 ```
 
-- **Synchronisation acoustique calibrée (`transcribeService.ts` & `lyricsMatcher.ts`) :**
-  - `whisper.cpp` utilise `cap.timestampMs` (`t_dtw * 10`) compensé de **`-90 ms`** (attaque consonantique) avec un `--prompt` mono-ligne propre.
-  - Si une hallucination YouTube ou un recouvrement lexical `< 22 %` avec LRCLIB est détecté, le moteur bascule prioritairement sur **`lrclib-sync`** (timestamps `[mm:ss.xx]` compensés **`-120 ms`**, cadence vocale `0.052s/caractère` et séparation entre vers).
+- **Synchronisation acoustique calibrée & Alignement forcé (`transcribeService.ts`, `lyricsMatcher.ts`, `sync/route.ts`) :**
+  - `whisper.cpp` utilise `cap.timestampMs` (`t_dtw * 10`) compensé de **`-90 ms`** (attaque consonantique) avec un `--prompt` neutre sans point final (`buildSafeWhisperPrompt`, évitant à la fois les boucles `*Musique de fin*` et les coupures de début de piste).
+  - Le secours `lrclib-sync` (timestamps `[mm:ss.xx]` compensés **`-120 ms`**, cadence `0.052s/caractère`) n'est autorisé que si la durée LRCLIB correspond à `originalDurationSec` à **`±6 s` près** (exclut les clips YouTube décalés).
+  - L'aligneur forcé **semi-global par ancres** (`reconstructAlignedRefWords`) supprime les ad-libs entre parenthèses `(rah)`, reconnaît les élisions/phonétiques françaises (`d'pression`, `Regarde`, `aisance`), conserve **100 % des mots de référence** entre chaque ancre Whisper par interpolation pondérée par caractères, et auto-recalibre Whisper sur `whisper-*.wav` si les mots stockés divergent des paroles collées.
 - **Groupement lisible & Auto-Split mesuré (`editorialPlanner.ts` & `audioProjectRunner.ts`) :** la Mini IA cible des groupes de **2 à 4 mots (~0,95 s–1,7 s/plan)** avec lissage des orphelins `< 0,42 s`. L'Auto-Split ne redécoupe que les longues phrases (`≥ 4 mots` ou `≥ 1,55 s`) pour éviter les flashs illisibles.
 
 ---
@@ -81,14 +81,15 @@ Pour une capture de dimensions logiques `(imgW, imgH)` contenant un mot de boît
 - **Rastérisation native :** les dimensions CSS du calque papier **et** de l'overlay SVG Stabilo sont directement multipliées par `baseScale` (`layoutW = imgW * baseScale`, `layoutH = imgH * baseScale`), positionnées à `(focalX - wordCenterX * baseScale, focalY - wordCenterY * baseScale)` avec `transformOrigin` au centre exact du mot.
 - La propriété CSS `transform` applique uniquement le faible delta dynamique (`translate3d` + `scale` + `rotateX/Y/Z`) selon **6 chorégraphies caméra variées** (`push-in`, `pull-back`, `pan-glide`, `snap-tilt`, `depth-sweep`, `stop-motion` 15 fps) combinées à **3 styles de Stabilo** (`chisel-sweep`, `double-pass`, `ink-stamp`) : le mot reste rigoureusement lisible au point focal et la typographie reste nette sans upscaling GPU 1×.
 
-### Timeline synchronisée & gestion des vides (`MatchCutComposition.tsx`)
-En mode `audio` (`fps = 60`) :
+### Timeline synchronisée, FPS (`30 / 60`) & Export GPU (`MatchCutComposition.tsx` & `renderService.ts`)
+En mode `audio` (`fps = 30 | 60`, toutes les durées en frames s'adaptent automatiquement au FPS) :
 - Pour chaque plan `i` :
   - `startSec = word[i].startTimeSec + syncOffsetMs / 1000`
   - `endSec = word[i].endTimeSec + syncOffsetMs / 1000`
   - `cutFrame[i] = max(0, round((startSec - highlightAnticipationMs / 1000) * fps))` *(anticipation par défaut : `120 ms`)*
-  - `highlightSweepFrames = clamp(round((endSec - startSec) * fps * 0.5), 8, 24)` *(vitesse du Stabilo calée sur le débit vocal)*
+  - `highlightSweepFrames = clamp(round((endSec - startSec) * fps * 0.5), round(fps * 0.13), round(fps * 0.4))` *(vitesse du Stabilo calée sur le débit vocal)*
 - **Silences (`silenceMode === "fade"` et `gap >= silenceThresholdSec`) :**
   - *Intro instrumentale :* si `startSec[0] >= silenceThresholdSec`, la piste reste sur le fond sombre texturé + grain papier jusqu'à `cutFrame[0]`.
-  - *Pauses entre phrases :* le plan `i` conserve une courte queue de lecture (`180 ms`) puis effectue un fondu sortant (`9 frames`) vers le fond texturé jusqu'à `cutFrame[i+1]`.
-  - *Outro :* queue de `280 ms` puis fondu sortant (`14 frames`).
+  - *Pauses entre phrases :* le plan `i` conserve une courte queue de lecture (`180 ms`) puis effectue un fondu sortant (`~150 ms`) vers le fond texturé jusqu'à `cutFrame[i+1]`.
+  - *Outro :* queue de `280 ms` puis fondu sortant (`~230 ms`).
+- **Export MP4 accéléré (`renderService.ts`) :** réutilisation d'une instance `openBrowser()`, compositing GPU `gl: "angle"` (Metal sur macOS), encodage matériel `hardwareAcceleration: "if-possible"` (Apple VideoToolbox, `videoBitrate: "14M"`), capture `imageFormat: "jpeg"` (`jpegQuality: 95`) et parallélisme automatique `CPU - 1` (`VOXCUT_RENDER_CONCURRENCY`).
