@@ -1,0 +1,132 @@
+# VoxCut — Studio de Montage Vidéo Match-Cut Documentaire
+
+**VoxCut** est une application web complète (**Next.js App Router + TypeScript + Playwright + Remotion + Whisper.cpp**) qui génère automatiquement des vidéos dynamiques de style documentaire / montage *match-cut* d'articles de presse (style *Vox*, *Brut*, *Konbini*) à partir d'une **phrase** ou d'un **extrait musical synchronisé mot-à-mot** — sans avoir besoin de fichier `.lrc`.
+
+---
+
+## Fonctionnalités principales
+
+### 1. Mode Texte & BPM
+- Saisie d'une phrase ou d'une liste de mots-clés avec découpage **Intelligent**, **Mot par mot** ou **Par virgules/lignes**.
+- Réglage du rythme en **BPM** (`45–160 BPM`), du format (**`16:9` Paysage** `1920×1080` ou **`9:16` Vertical** `1080×1920` pour Reels/Shorts/TikTok), de la couleur du surligneur **Stabilo**, du grain papier 12 fps et des effets sonores (trait de marqueur + clic).
+
+### 2. Mode Musique & Synchronisation Vocale (sans `.lrc`)
+- **Import & Audio Trimmer visuel (`wavesurfer.js`) :** import de fichiers locaux (`MP3`, `WAV`, `FLAC`, `M4A`, `OGG`) ou d'un lien audio direct, sélection précise de la plage (`début` / `fin`) sur l'onde sonore avec pré-écoute en boucle.
+- **Découpe FFmpeg + Transcription mot-à-mot hybride :**
+  - Découpe propre à partir de `0.0s` via les binaires `ffmpeg` / `ffprobe` embarqués par Remotion (aucune installation système requise).
+  - Transcription mot-à-mot en **local sur Apple Silicon Metal (`whisper.cpp`)** — gratuite et sans clé API — avec amorçage automatique par les paroles **LRCLIB** (depuis le nom du fichier) et détection/secours anti-hallucination sur les morceaux très produits ou autotunés.
+  - Accélération cloud optionnelle via `GROQ_API_KEY` (`whisper-large-v3-turbo`) ou `OPENAI_API_KEY` (`whisper-1`).
+- **Mini IA de découpage éditorial :**
+  - Regroupe les mots bruts en séquences naturelles trouvables dans la presse, conserve les expressions idiomatiques (*« l'appât du gain »*, *« monde d'aujourd'hui »*), infère un **Thème presse** cohérent et génère les requêtes de recherche.
+  - Fonctionne en local sans clé (`local-ai`) ou via `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`.
+- **Gestion précise des vides & calage en direct :**
+  - Détection et affichage des **intros, pauses instrumentales et outros** dans la timeline.
+  - Respiration visuelle en **fondu noir texturé** (ou maintien du plan) pendant les silences, **décalage global (`±250ms`)** et **anticipation Stabilo (`-75ms`)** ajustables en temps réel dans le Player.
+
+### 3. Scraping Presse HD & Auto-Split Playwright
+- Recherche multi-sources sans clé API (**Bing News RSS**, **DuckDuckGo HTML**, **Wikipédia** filtré + **Serper.dev** optionnel) guidée par le thème éditorial.
+- Suppression automatique des bannières cookies/CMP (*Didomi, OneTrust, Quantcast, Cookiebot, Axeptio*, iframes) et overlays fixes.
+- Repérage exact de l'occurrence dans le DOM éditorial via `TreeWalker` + `Range.getBoundingClientRect()`, centrage dans le viewport `1440×810` à **`deviceScaleFactor: 3`** (`4320×2430` PNG sans perte) + génération d'une mini-vignette JPEG (~20 Ko) pour le filmstrip.
+- **Auto-Split récursif :** si un groupe de plusieurs mots n'existe pas tel quel dans la presse, il est automatiquement redécoupé sur ses timestamps Whisper exacts en sous-plans capturables.
+
+### 4. Moteur Vidéo Programmatique Remotion (`60 fps`)
+- Verrouillage mathématique **Match-Cut** : chaque mot surligné reste aligné au pixel près au centre focal d'un plan à l'autre.
+- Surlignage SVG organique à bords biseautés (`mix-blend-mode: multiply`, `cubic-bezier(0.22, 1, 0.36, 1)`), zoom Ken Burns, léger tilt/parallaxe 3D et grain papier GPU 12 fps.
+- Prévisualisation temps réel via `@remotion/player`, ajustements de cadrage par plan (zoom, décalage X/Y, marges Stabilo, relance d'article ou URL personnalisée) et **export MP4 H.264 60 fps (`crf: 14`, `yuv420p`)** via `@remotion/renderer`.
+
+---
+
+## Prérequis
+
+- **Node.js** `>= 20` (testé avec Node 22 / 26 sur macOS Apple Silicon)
+- **npm** `>= 10`
+- **Outils de compilation C/C++** (`clang` + `make`, inclus avec Xcode Command Line Tools sur macOS) pour la compilation locale de `whisper.cpp` (uniquement au premier lancement audio)
+
+---
+
+## Installation & Démarrage
+
+```bash
+# 1. Installer les dépendances Node.js
+npm install
+
+# 2. Installer Chromium pour Playwright
+npx playwright install chromium
+
+# 3. (Optionnel) Copier la configuration d'environnement
+cp .env.example .env.local
+
+# 4. Lancer le Studio en développement (Turbopack)
+npm run dev
+```
+
+Ouvrir ensuite [http://localhost:3000](http://localhost:3000).
+
+> **Note premier lancement :**
+> - Au premier usage du mode **Musique (Sync)** sans clé Groq/OpenAI, `whisper.cpp` et le modèle `ggml-small.bin` (~466 Mo) sont compilés et mis en cache automatiquement dans `data/whisper.cpp/`. Les transcriptions suivantes prennent ~0,7 à 2 s.
+> - Au premier **Export MP4**, Remotion utilise `chrome-headless-shell` (dans `node_modules/.remotion/`, avec fallback automatique vers le Chromium de Playwright).
+
+---
+
+## Variables d'environnement (`.env.local`, toutes optionnelles)
+
+L'application fonctionne **100 % gratuitement sans aucune clé API**. Les variables suivantes permettent d'accélérer ou d'affiner certaines étapes :
+
+| Variable | Rôle | Défaut |
+| --- | --- | --- |
+| `SERPER_API_KEY` | Recherche Google Search/News via Serper.dev | *(Bing News + DuckDuckGo + Wikipédia)* |
+| `GROQ_API_KEY` | Whisper `large-v3-turbo` (~0,4 s) + Mini IA Llama 3.3 | *(whisper.cpp Metal + Mini IA locale)* |
+| `OPENAI_API_KEY` | Whisper `whisper-1` + Mini IA `gpt-4o-mini` | *(whisper.cpp Metal + Mini IA locale)* |
+| `GEMINI_API_KEY` | Mini IA de découpage éditorial via `gemini-2.5-flash` | *(Mini IA locale)* |
+| `VOXCUT_WHISPER_MODEL` | Modèle local `whisper.cpp` (`tiny`, `base`, `small`, `medium`) | `small` |
+| `VOXCUT_CONCURRENCY` | Nombre maximal d'onglets Playwright simultanés | `3` |
+| `VOXCUT_BASE_URL` | URL locale utilisée par `@remotion/renderer` pour charger les assets | `http://localhost:3000` |
+
+---
+
+## Scripts disponibles
+
+```bash
+npm run dev                     # Lance le Studio Next.js (Turbopack) sur :3000
+npm run build                   # Build de production Next.js
+npm run start                   # Démarre le build de production
+npm run typecheck               # Vérification TypeScript stricte (tsc --noEmit)
+npm run remotion:studio         # Ouvre les compositions dans Remotion Studio
+npm run capture:test -- "mot"   # Teste Playwright + extraction BBox DOM en CLI
+npm run sfx:generate            # Régénère public/sfx/*.wav procéduralement
+npx tsx scripts/generate-textures.ts     # Régénère public/textures/paper-grain.png
+npx tsx scripts/test-audio-pipeline.ts   # Teste FFmpeg + Whisper.cpp de bout en bout
+```
+
+---
+
+## Structure du projet
+
+```text
+voxcut/
+├── AGENTS.md / CLAUDE.md       # Contexte & règles techniques pour agents IA
+├── docs/ARCHITECTURE.md        # Schémas de flux et détails mathématiques
+├── data/                       # Stockage local ignoré par Git (projets, captures, MP4, whisper.cpp)
+├── public/
+│   ├── sfx/                    # Effets sonores WAV (Stabilo + clic)
+│   └── textures/               # Texture grain papier tuilable 256×256
+├── scripts/                    # Scripts CLI de test et génération d'assets
+└── src/
+    ├── types/project.ts        # Types partagés (ProjectData, WordCapture, AudioTrackConfig...)
+    ├── lib/
+    │   ├── ai/                 # Mini IA de découpage éditorial & Auto-Split intelligent
+    │   ├── audio/              # FFmpeg, Whisper hybride, LRCLIB & runner audio
+    │   ├── remotion/           # Service de rendu serveur MP4 H.264 60 fps
+    │   ├── scraper/            # Recherche web, nettoyage CMP, DOM locator, file Playwright
+    │   └── storage/            # Stockage JSON atomique avec verrou par projet
+    ├── remotion/               # Compositions vidéo React (WordHighlightSequence, MatchCutComposition)
+    ├── components/             # Interface Studio sombre (Player, WaveSurfer, Sync Editor, Inspector)
+    └── app/                    # Pages Next.js App Router et routes API
+```
+
+---
+
+## Documentation technique & Collaboration IA
+
+- **[AGENTS.md](./AGENTS.md)** : guide complet pour permettre à n'importe quelle IA (Claude Code, Cursor, Codex, Antigravity, Gemini CLI…) de modifier le projet sans casser les invariants critiques.
+- **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** : diagrammes de flux et formules exactes (coordonnées Match-Cut, rastérisation HiDPI, timeline audio avec gestion des silences).

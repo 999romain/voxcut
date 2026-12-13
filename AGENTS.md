@@ -1,0 +1,132 @@
+# AGENTS.md — AI Contributor & Maintainer Guide for VoxCut
+
+This file provides complete context, architecture rules, and hard-won invariants so any AI coding agent (Claude Code, Cursor, Codex, Antigravity, Gemini CLI, Copilot) can safely work on **VoxCut** without introducing regressions.
+
+---
+
+## 1. Project Overview
+
+**VoxCut** is a full-stack local web application built with **Next.js 15 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS v4**, **Playwright**, **Remotion 4**, **WaveSurfer.js**, and **Whisper.cpp** (`@remotion/install-whisper-cpp`).
+
+It produces documentary-style **Match-Cut** videos from real press articles in two modes:
+1. **Text / BPM mode (`mode: "text"`):** Tokenizes a sentence/keywords, scrapes press articles with Playwright, aligns every highlighted word to the exact same screen focal point in Remotion, and exports 60 fps H.264 MP4.
+2. **Audio Sync mode (`mode: "audio"`):** Uploads an audio track (or direct audio URL), lets the user trim `[start, end]` on a WaveSurfer waveform, cuts the segment to `0.0s` with FFmpeg, extracts word-level timestamps (local Metal `whisper.cpp` + LRCLIB prompt seeding/rescue, or optional Groq/OpenAI Whisper), runs a Mini IA editorial chunker, captures only selected chunks (with recursive Auto-Split if a multi-word lyric phrase isn't found verbatim), and syncs the Remotion timeline + `<Audio>` track with explicit instrumental silence/gap handling.
+
+---
+
+## 2. Repository Map
+
+| Path | Responsibility |
+| --- | --- |
+| `src/types/project.ts` | Single source of truth for all TypeScript types (`ProjectData`, `WordCapture`, `WordBoundingBox`, `AudioTrackConfig`, `SyncedWordItem`, `AiPlanSummary`, `ActivityLogEntry`, `MatchCutCompositionProps`) and duration helpers. |
+| `src/lib/storage/projectStore.ts` | Local persistence under `data/projects/<projectId>/` with per-project write locks and atomic JSON rename writes (`project.json.tmp` → `project.json`). |
+| `src/lib/scraper/tokenizer.ts` | `smart` / `words` / `lines` tokenization + FR/EN language heuristic. |
+| `src/lib/scraper/search.ts` | Multi-provider search (optional Serper, Bing News RSS, DuckDuckGo HTML, filtered Wikipedia fallback) guided by clean `editorialTheme` keywords (never raw slang/lyrics). |
+| `src/lib/scraper/popupCleaner.ts` | Single-pass CMP/cookie banner & modal remover across main frame + iframes. |
+| `src/lib/scraper/domLocator.ts` | `TreeWalker` + `Range.getBoundingClientRect()` editorial occurrence scorer, viewport centering, obstruction clearing (`elementsFromPoint`), and bbox measurement. |
+| `src/lib/scraper/captureService.ts` | Shared headless Chromium manager + `ConcurrencyQueue` (`queue.ts`). Captures `1440×810 @ 3x` (`4320×2430`) lossless PNG masters + ~20 KB cropped JPEG thumbnails + JSON sidecars. |
+| `src/lib/scraper/projectRunner.ts` | Async capture orchestrator for Text/BPM projects and single-word regeneration. |
+| `src/lib/audio/ffmpeg.ts` | Auto-resolves bundled `@remotion/compositor-*` `ffmpeg`/`ffprobe` (setting `DYLD_LIBRARY_PATH`/`LD_LIBRARY_PATH`), probes duration, trims `[start, end]` to stereo 192k MP3 (`0.0s`) + 16 kHz mono PCM WAV. |
+| `src/lib/audio/lyricsMatcher.ts` | LRCLIB search, filename track parser, synced LRC slicer (`parseSyncedLrcToWords`), Needleman-Wunsch lyrics aligner, rhythm/count/line grouping, word splitting, and anchor-keyword extraction. |
+| `src/lib/audio/transcribeService.ts` | Hybrid transcription engine: auto LRCLIB lookup → Groq / OpenAI / local Metal `whisper.cpp` (`@remotion/install-whisper-cpp`) → hallucination detector + plain-pass / LRCLIB-sync rescue. |
+| `src/lib/audio/audioProjectRunner.ts` | Launches Playwright only on `selected: true` synced words and performs **recursive Auto-Split** (`smartSplitPhrase`) on failed multi-word phrases up to depth 2. |
+| `src/lib/ai/editorialPlanner.ts` | Mini IA planner: Gemini 2.5 Flash / Groq Llama 3.3 / OpenAI GPT-4o-mini if keys exist, else zero-config local FR/EN idiom & syntax chunker + thematic classifier (`inferEditorialTheme`) + `smartSplitPhrase`. |
+| `src/lib/remotion/renderService.ts` | Server-side `@remotion/bundler` + `@remotion/renderer` H.264 60 fps (`crf: 14`, `imageFormat: "png"`) exporter with source-mtime bundle invalidation, explicit browser resolution, and active-job tracking. |
+| `src/remotion/WordHighlightSequence.tsx` | Single match-cut shot: HiDPI native layout scaling, focal-point lock, organic chisel-tip SVG Stabilo animation, Ken Burns + 3D tilt, optional fade-out into vocal silences. |
+| `src/remotion/MatchCutComposition.tsx` | Full timeline: BPM `Series` mode OR Audio-Synced `<Sequence>` mode with `<Audio>`, `syncOffsetMs`, `highlightAnticipationMs`, and `silenceMode` (`"fade"` / `"hold"`). |
+| `src/remotion/PaperGrainOverlay.tsx` | GPU-composited 12 fps stop-motion paper grain using `/textures/paper-grain.png`. |
+| `src/components/VoxCutStudio.tsx` | Main dark Studio UI with 3-step audio stepper, live activity log strip, Remotion Player, filmstrip, and inspector. |
+| `src/components/AudioTrimmerPanel.tsx` | File upload / direct URL import + WaveSurfer v8 Regions interactive trimmer. |
+| `src/components/SyncedWordsEditor.tsx` | Collapsible Step 2 editor: Mini IA status banner, grouping menu, LRCLIB drawer (`⚡ Synchro exacte`), visual silence-gap markers, and live sync sliders. |
+| `src/components/RemotionPreview.tsx` | Memoized `@remotion/player` wrapper (`16:9` & `9:16`). |
+
+---
+
+## 3. API Routes (`src/app/api/`)
+
+All API routes run with `export const runtime = "nodejs"` and `export const dynamic = "force-dynamic"`.
+
+| Method & Path | Purpose |
+| --- | --- |
+| `GET /api/projects` | Lists the 12 most recently updated local projects. |
+| `POST /api/projects` | Creates a Text/BPM project and launches Playwright captures asynchronously. |
+| `GET /api/projects/[id]` | Fetches project JSON; auto-recovers orphaned `"bundling"`/`"rendering"` jobs after dev reloads. |
+| `PATCH /api/projects/[id]` | Updates `project.settings` (format, BPM, highlighter, theme, autoSplitOnFail, etc.). |
+| `PATCH /api/projects/[id]/words/[wordId]` | Persists per-word framing (`zoom`, `offsetX`, `offsetY`, `bboxPadX`, `bboxPadY`) & duration override. |
+| `POST /api/projects/[id]/words/[wordId]/regenerate` | Re-scrapes one word skipping `triedUrls`, or using a custom query/URL. |
+| `POST /api/projects/[id]/render` | Triggers background `@remotion/renderer` H.264 60 fps MP4 export. |
+| `GET /api/projects/[id]/render` | Returns current `RenderJob` status and progress. |
+| `POST /api/audio/upload` | Accepts `multipart/form-data` audio file or `{ audioUrl }`, probes duration, creates `mode: "audio"` project. |
+| `POST /api/projects/[id]/audio/transcribe` | Runs FFmpeg trim (`[trimStartSec, trimEndSec]` → `0.0s`) + hybrid Whisper/LRCLIB transcription. |
+| `POST /api/projects/[id]/audio/plan` | Runs Mini IA (`planEditorialCuts`), updates `syncedWords`, `settings.editorialTheme`, and `aiPlan`. |
+| `POST /api/projects/[id]/audio/sync` | Saves edited `syncedWords`, timing settings, optional lyrics alignment, and optionally launches Playwright (`captureNow: true`). |
+| `GET /api/audio/lyrics?q=...` | Proxies LRCLIB lyrics search (`plainLyrics` + `syncedLyrics`). |
+| `GET /api/assets/[projectId]/[...filepath]` | Serves PNG/JPG/JSON/MP4/MP3/WAV assets with path-traversal protection and HTTP `Range` (`206 Partial Content`) support. |
+
+---
+
+## 4. CRITICAL INVARIANTS & PITFALLS (DO NOT BREAK)
+
+These are real bugs already encountered and fixed in this codebase. **Preserve every one of these invariants:**
+
+1. **NEVER put nested `function` declarations inside Playwright `page.evaluate(() => ...)`:**
+   - `tsx` / `esbuild` / SWC injects Node-side `__name(fn, "...")` helpers that throw `ReferenceError: __name is not defined` inside the browser.
+   - Keep browser-side scripts in `domLocator.ts` and `popupCleaner.ts` as **raw JS template strings** passed to `page.evaluate(scriptString)`.
+
+2. **NEVER revert `WordHighlightSequence.tsx` to `width: imgW; transform: scale(baseScale)`:**
+   - Applying large CSS `transform: scale(2.8–3.15)` (especially with `willChange: "transform"`) causes Chromium to rasterize the screenshot into a 1× compositor texture (`1440×810`) and bilinearly upscale it into blurry text in MP4 renders.
+   - `baseScale` MUST remain baked directly into CSS layout dimensions (`layoutW = imgW * baseScale`, `layoutH = imgH * baseScale`) so `transform: scale(...)` only handles the tiny Ken Burns delta (`~0.95 → 1.09`).
+
+3. **NEVER replace `PaperGrainOverlay.tsx` with per-frame SVG `<feTurbulence>`:**
+   - Recomputing SVG fractal noise across 1920×1080 on CPU kills `@remotion/player` FPS and makes the whole UI sluggish.
+   - Keep the GPU-composited `translate3d` shift over `/textures/paper-grain.png`.
+
+4. **Keep `MatchCutCompositionProps` as a TypeScript `type` (NOT `interface`):**
+   - Remotion's `<Composition>` and `<Player>` require props assignable to `Record<string, unknown>`, which fails on TS `interface` without an index signature.
+
+5. **Keep `next.config.ts` `serverExternalPackages` intact:**
+   - `playwright`, `playwright-core`, `@remotion/bundler`, `@remotion/renderer`, `@remotion/install-whisper-cpp`, and `esbuild` MUST remain externalized.
+
+6. **Keep `@` alias `webpackOverride` & mtime invalidation in `renderService.ts`:**
+   - `@remotion/bundler` does not read `tsconfig.json` paths automatically; `webpackOverride` maps `@` → `path.resolve(process.cwd(), "src")`.
+   - `resolveRemotionBrowser()` explicitly resolves `node_modules/.remotion/chrome-headless-shell/...` with a fallback to Playwright's `chromium.executablePath()`, because Node 26's zip extraction inside Remotion's `ensureBrowser()` can stop early.
+
+7. **Keep HTTP `Range` (`206 Partial Content`) on `/api/assets/[projectId]/[...filepath]`:**
+   - WaveSurfer.js and Remotion `<Audio>` in Safari/Chrome require `Accept-Ranges: bytes` + `206` responses to seek accurately.
+
+8. **Keep `whisper.cpp` anti-hallucination flags & absolute paths:**
+   - `whisper.cpp` runs with `cwd: data/whisper.cpp`, so `inputPath` MUST be `path.resolve(...)`.
+   - Keep `--suppress-regex` and `--prompt` (seeded with LRCLIB excerpt when available) — without them, `ggml-small.bin` hallucinates `*Musique d'outro*` on melodic/autotuned rap tracks.
+
+9. **Keep `remotion` package versions pinned identically:**
+   - `remotion`, `@remotion/player`, `@remotion/renderer`, and `@remotion/bundler` MUST share the exact same version (`4.0.300`) in `package.json`.
+
+10. **DO NOT run `npm run build` while `npm run dev` is running:**
+    - It overwrites `.next/` under the active dev server and causes `ENOENT: .next/routes-manifest.json`. Use `npm run typecheck` for verification during dev; only run `npm run build` when the dev server is stopped.
+
+---
+
+## 5. Verification Commands
+
+```bash
+# Always run after code changes (safe while dev server is running):
+npm run typecheck
+
+# Verify Playwright web search + popup cleanup + DOM Range bbox + 3x PNG capture:
+npm run capture:test -- "intelligence artificielle"
+
+# Verify FFmpeg trim + Whisper.cpp local transcription end-to-end:
+npx tsx scripts/test-audio-pipeline.ts
+
+# Regenerate procedural assets if ever modified:
+npm run sfx:generate
+npx tsx scripts/generate-textures.ts
+```
+
+---
+
+## 6. Coding Conventions
+
+- **UI language:** French (`lang="fr"`), dark editorial aesthetic (`#09090b` canvas, `#111114` panels, `white/[0.08]` borders, dynamic Stabilo accent).
+- **Storage:** All runtime project files live in `data/` (gitignored). Never commit `data/` artifacts.
+- **Performance:** Filmstrip thumbnails MUST use `word.thumbnailUrl` (~20 KB JPEG) rather than full 4K/5K `imageUrl` PNGs. Poll loops MUST short-circuit state updates when `project.updatedAt` is unchanged.

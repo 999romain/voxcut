@@ -1,0 +1,111 @@
+"use client";
+
+import React, { useEffect, useImperativeHandle, useMemo, useRef } from "react";
+import { Player, type PlayerRef } from "@remotion/player";
+import { MatchCutComposition } from "@/remotion/MatchCutComposition";
+import {
+  getTotalDurationInFrames,
+  VIDEO_DIMENSIONS,
+  VIDEO_FPS,
+  type AudioTrackConfig,
+  type MatchCutCompositionProps,
+  type ProjectMode,
+  type ProjectSettings,
+  type WordCapture,
+} from "@/types/project";
+
+export interface RemotionPreviewHandle {
+  seekToFrame: (frame: number) => void;
+  togglePlay: () => void;
+}
+
+interface RemotionPreviewProps {
+  words: WordCapture[];
+  settings: ProjectSettings;
+  mode?: ProjectMode;
+  audio?: AudioTrackConfig;
+  showCrosshair: boolean;
+  onFrameChange?: (frame: number) => void;
+}
+
+export const RemotionPreview = React.memo(
+  React.forwardRef<RemotionPreviewHandle, RemotionPreviewProps>(
+    function RemotionPreview(
+      { words, settings, mode = "text", audio, showCrosshair, onFrameChange },
+      ref
+    ) {
+      const playerRef = useRef<PlayerRef>(null);
+
+      const dims = VIDEO_DIMENSIONS[settings.format];
+      const durationInFrames = useMemo(
+        () => getTotalDurationInFrames(words, settings, mode, audio),
+        [words, settings, mode, audio]
+      );
+
+      const inputProps: MatchCutCompositionProps = useMemo(
+        () => ({
+          words,
+          settings,
+          mode,
+          audio,
+          showCrosshair,
+        }),
+        [words, settings, mode, audio, showCrosshair]
+      );
+
+      useImperativeHandle(ref, () => ({
+        seekToFrame(frame: number) {
+          playerRef.current?.seekTo(frame);
+        },
+        togglePlay() {
+          playerRef.current?.toggle();
+        },
+      }));
+
+      useEffect(() => {
+        const player = playerRef.current;
+        if (!player || !onFrameChange) return;
+        const handler = () => {
+          onFrameChange(player.getCurrentFrame());
+        };
+        player.addEventListener("frameupdate", handler);
+        return () => {
+          player.removeEventListener("frameupdate", handler);
+        };
+      }, [onFrameChange]);
+
+      const isPortrait = settings.format === "9:16";
+
+      return (
+        <div className="relative flex w-full items-center justify-center">
+          <div
+            className={`relative overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl shadow-black/70 transition-all duration-300 ${
+              isPortrait ? "w-full max-w-[330px]" : "w-full max-w-[920px]"
+            }`}
+            style={{
+              aspectRatio: isPortrait ? "9 / 16" : "16 / 9",
+            }}
+          >
+            <Player
+              ref={playerRef}
+              component={MatchCutComposition}
+              inputProps={inputProps}
+              durationInFrames={durationInFrames}
+              compositionWidth={dims.width}
+              compositionHeight={dims.height}
+              fps={VIDEO_FPS}
+              controls
+              loop
+              clickToPlay
+              acknowledgeRemotionLicense
+              style={{
+                width: "100%",
+                height: "100%",
+              }}
+            />
+          </div>
+        </div>
+      );
+    }
+  )
+);

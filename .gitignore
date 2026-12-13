@@ -1,0 +1,9 @@
+node_modules/
+.next/
+out/
+data/
+.env
+.env.local
+*.mp4
+*.tsbuildinfo
+.DS_Store

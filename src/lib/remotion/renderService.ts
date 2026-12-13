@@ -1,0 +1,275 @@
+import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { bundle } from "@remotion/bundler";
+import { renderMedia, selectComposition } from "@remotion/renderer";
+import { chromium } from "playwright";
+import type { MatchCutCompositionProps } from "@/types/project";
+import {
+  buildRenderAssetUrl,
+  getRendersDir,
+  loadProject,
+  mutateProject,
+} from "../storage/projectStore";
+
+const globalForRemotion = globalThis as typeof globalThis & {
+  __voxcutServeUrl?: string;
+  __voxcutBundleKey?: string;
+  __voxcutBundlePromise?: Promise<string>;
+  __voxcutActiveRenders?: Set<string>;
+};
+
+const activeRenders =
+  globalForRemotion.__voxcutActiveRenders ??
+  (globalForRemotion.__voxcutActiveRenders = new Set<string>());
+
+export function isRenderActiveInProcess(projectId: string): boolean {
+  return activeRenders.has(projectId);
+}
+
+function resolveRemotionBrowser(): {
+  browserExecutable?: string;
+  chromeMode: "headless-shell" | "chrome-for-testing";
+} {
+  const remotionHeadless = path.join(
+    process.cwd(),
+    "node_modules",
+    ".remotion",
+    "chrome-headless-shell",
+    "mac-arm64",
+    "chrome-headless-shell-mac-arm64",
+    "chrome-headless-shell"
+  );
+  if (existsSync(remotionHeadless)) {
+    return {
+      browserExecutable: remotionHeadless,
+      chromeMode: "headless-shell",
+    };
+  }
+
+  try {
+    const pwExec = chromium.executablePath();
+    if (pwExec && existsSync(pwExec)) {
+      return {
+        browserExecutable: pwExec,
+        chromeMode: "chrome-for-testing",
+      };
+    }
+  } catch {
+    // Fallback to Remotion's default discovery
+  }
+
+  return { chromeMode: "headless-shell" };
+}
+
+async function getRemotionSourceKey(): Promise<string> {
+  const remotionDir = path.join(process.cwd(), "src", "remotion");
+  const files = [
+    "index.ts",
+    "Root.tsx",
+    "MatchCutComposition.tsx",
+    "WordHighlightSequence.tsx",
+    "PaperGrainOverlay.tsx",
+  ];
+  const stats = await Promise.all(
+    files.map(async (f) => {
+      try {
+        const s = await fs.stat(path.join(remotionDir, f));
+        return `${f}:${s.mtimeMs}`;
+      } catch {
+        return f;
+      }
+    })
+  );
+  return stats.join("|");
+}
+
+async function getRemotionBundle(): Promise<string> {
+  const sourceKey = await getRemotionSourceKey();
+  if (
+    globalForRemotion.__voxcutServeUrl &&
+    globalForRemotion.__voxcutBundleKey === sourceKey
+  ) {
+    return globalForRemotion.__voxcutServeUrl;
+  }
+
+  if (globalForRemotion.__voxcutBundleKey !== sourceKey) {
+    globalForRemotion.__voxcutServeUrl = undefined;
+    globalForRemotion.__voxcutBundlePromise = undefined;
+    globalForRemotion.__voxcutBundleKey = sourceKey;
+  }
+
+  if (!globalForRemotion.__voxcutBundlePromise) {
+    const entryPoint = path.join(process.cwd(), "src", "remotion", "index.ts");
+
+    globalForRemotion.__voxcutBundlePromise = bundle({
+      entryPoint,
+      webpackOverride: (config) => ({
+        ...config,
+        resolve: {
+          ...config.resolve,
+          alias: {
+            ...(config.resolve?.alias ?? {}),
+            "@": path.resolve(process.cwd(), "src"),
+          },
+        },
+      }),
+    })
+      .then((serveUrl) => {
+        globalForRemotion.__voxcutServeUrl = serveUrl;
+        return serveUrl;
+      })
+      .catch((err) => {
+        globalForRemotion.__voxcutBundlePromise = undefined;
+        throw err;
+      });
+  }
+
+  return globalForRemotion.__voxcutBundlePromise;
+}
+
+/**
+ * Triggers a background server-side MP4 (H.264, 60fps) render via @remotion/renderer
+ * tuned for fast encoding and responsive system CPU usage.
+ */
+export async function startProjectMp4Render(
+  projectId: string,
+  assetBaseUrl: string
+): Promise<void> {
+  if (activeRenders.has(projectId)) {
+    return;
+  }
+
+  const project = await loadProject(projectId);
+  if (!project) {
+    throw new Error("Projet introuvable.");
+  }
+
+  const readyWords = project.words.filter(
+    (w) => w.status === "ready" && w.imageUrl && w.bbox
+  );
+  if (readyWords.length === 0) {
+    throw new Error("Aucune capture prête à rendre.");
+  }
+
+  activeRenders.add(projectId);
+
+  await mutateProject(projectId, (p) => {
+    p.render = {
+      status: "bundling",
+      progress: 4,
+      startedAt: new Date().toISOString(),
+      error: undefined,
+    };
+  });
+
+  void (async () => {
+    try {
+      console.log(`[VoxCut Render] Bundling Remotion pour ${projectId}...`);
+      const serveUrl = await getRemotionBundle();
+
+      await mutateProject(projectId, (p) => {
+        p.render.status = "bundling";
+        p.render.progress = 8;
+      });
+
+      const freshProject = (await loadProject(projectId)) ?? project;
+      const inputProps: MatchCutCompositionProps = {
+        words: freshProject.words,
+        settings: freshProject.settings,
+        mode: freshProject.mode ?? "text",
+        audio: freshProject.audio,
+        assetBaseUrl,
+        showCrosshair: false,
+      };
+
+      const browserOpts = resolveRemotionBrowser();
+
+      const composition = await selectComposition({
+        serveUrl,
+        id: "MatchCutVideo",
+        inputProps: inputProps as unknown as Record<string, unknown>,
+        browserExecutable: browserOpts.browserExecutable,
+        chromeMode: browserOpts.chromeMode,
+      });
+
+      const rendersDir = getRendersDir(projectId);
+      await fs.mkdir(rendersDir, { recursive: true });
+      const outputFilename = `voxcut-${projectId}-${Date.now().toString(36)}.mp4`;
+      const outputPath = path.join(rendersDir, outputFilename);
+
+      await mutateProject(projectId, (p) => {
+        p.render.status = "rendering";
+        p.render.progress = 12;
+      });
+
+      let lastReportedProgress = 12;
+      const renderConcurrency = Math.max(
+        2,
+        Math.min(4, Math.floor(os.cpus().length / 2))
+      );
+
+      console.log(
+        `[VoxCut Render] Rendu ${composition.width}x${composition.height} (${composition.durationInFrames} frames @ ${composition.fps}fps, concurrency=${renderConcurrency})...`
+      );
+
+      await renderMedia({
+        composition,
+        serveUrl,
+        codec: "h264",
+        pixelFormat: "yuv420p",
+        crf: 14,
+        x264Preset: "medium",
+        imageFormat: "png",
+        concurrency: renderConcurrency,
+        browserExecutable: browserOpts.browserExecutable,
+        chromeMode: browserOpts.chromeMode,
+        outputLocation: outputPath,
+        inputProps: inputProps as unknown as Record<string, unknown>,
+        onProgress: ({ progress }) => {
+          const pct = Math.min(
+            99,
+            Math.max(12, Math.round(12 + progress * 87))
+          );
+          if (pct - lastReportedProgress >= 4) {
+            lastReportedProgress = pct;
+            void mutateProject(projectId, (p) => {
+              p.render.status = "rendering";
+              p.render.progress = pct;
+            });
+          }
+        },
+      });
+
+      const outputUrl = buildRenderAssetUrl(projectId, outputFilename);
+      console.log(`[VoxCut Render] Export MP4 terminé : ${outputPath}`);
+
+      await mutateProject(projectId, (p) => {
+        p.render = {
+          status: "done",
+          progress: 100,
+          outputFilename,
+          outputUrl,
+          startedAt: p.render.startedAt,
+          finishedAt: new Date().toISOString(),
+        };
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Erreur de rendu Remotion MP4";
+      console.error(`[VoxCut Render] Échec pour ${projectId}:`, err);
+      await mutateProject(projectId, (p) => {
+        p.render = {
+          status: "error",
+          progress: 0,
+          error: message,
+          startedAt: p.render.startedAt,
+          finishedAt: new Date().toISOString(),
+        };
+      });
+    } finally {
+      activeRenders.delete(projectId);
+    }
+  })();
+}
