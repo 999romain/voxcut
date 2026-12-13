@@ -12,6 +12,7 @@ import {
   Loader2,
   Monitor,
   Music2,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   Type,
@@ -30,6 +31,7 @@ import {
   HIGHLIGHTER_PRESETS,
   VIDEO_DIMENSIONS,
   VIDEO_FPS,
+  type AnimationStyle,
   type FramingAdjustment,
   type ProjectData,
   type ProjectMode,
@@ -51,6 +53,8 @@ const EXAMPLE_PROMPTS = [
   "La révolution énergétique accélère l'économie européenne",
 ];
 
+type VisualPreset = "docu" | "dynamic" | "minimal";
+
 export function VoxCutStudio() {
   const [studioMode, setStudioMode] = useState<ProjectMode>("text");
   const [inputText, setInputText] = useState(EXAMPLE_PROMPTS[0]);
@@ -58,7 +62,12 @@ export function VoxCutStudio() {
   const [project, setProject] = useState<ProjectData | null>(null);
   const [recentProjects, setRecentProjects] = useState<ProjectData[]>([]);
   const [selectedWordId, setSelectedWordId] = useState<string | null>(null);
+  const [activePlaybackWordId, setActivePlaybackWordId] = useState<string | null>(
+    null
+  );
   const [showCrosshair, setShowCrosshair] = useState(false);
+  const [showAdvancedSidebar, setShowAdvancedSidebar] = useState(false);
+  const [showSyncDrawer, setShowSyncDrawer] = useState(false);
   const [showActivityLog, setShowActivityLog] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -69,6 +78,7 @@ export function VoxCutStudio() {
   const audioTimingDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(
     null
   );
+  const lastActiveWordRef = useRef<string | null>(null);
 
   const previewTokens = useMemo(
     () => tokenizeInput(inputText, settings.tokenMode).slice(0, 24),
@@ -85,11 +95,18 @@ export function VoxCutStudio() {
         const list = data.projects ?? [];
         setRecentProjects(list);
         if (list.length > 0 && !project) {
-          setProject(list[0]);
-          setStudioMode(list[0].mode ?? "text");
-          setInputText(list[0].inputText);
-          setSettings(list[0].settings);
-          setSelectedWordId(list[0].words[0]?.id ?? null);
+          const latest = list[0];
+          setProject(latest);
+          setStudioMode(latest.mode ?? "text");
+          setInputText(latest.inputText);
+          setSettings(latest.settings);
+          setSelectedWordId(latest.words[0]?.id ?? null);
+          // Open sync editor automatically only if transcribed but not yet captured
+          setShowSyncDrawer(
+            latest.mode === "audio" &&
+              (latest.syncedWords?.length ?? 0) > 0 &&
+              latest.words.length === 0
+          );
         }
       } catch {
         // Ignore initial load errors
@@ -161,7 +178,40 @@ export function VoxCutStudio() {
     [project?.id]
   );
 
-  // Create new Text/BPM project and launch Playwright scraper
+  const applyVisualPreset = (preset: VisualPreset) => {
+    if (preset === "docu") {
+      updateSettings({
+        cameraIntensity: 0.75,
+        animationStyle: "varied",
+        paperGrain: true,
+        showSourceBadge: true,
+      });
+    } else if (preset === "dynamic") {
+      updateSettings({
+        cameraIntensity: 1.0,
+        animationStyle: "varied",
+        paperGrain: true,
+        showSourceBadge: false,
+      });
+    } else {
+      updateSettings({
+        cameraIntensity: 0.45,
+        animationStyle: "smooth",
+        paperGrain: false,
+        showSourceBadge: false,
+      });
+    }
+  };
+
+  const currentPreset: VisualPreset | null =
+    settings.cameraIntensity >= 0.9 && settings.paperGrain && !settings.showSourceBadge
+      ? "dynamic"
+      : settings.cameraIntensity <= 0.5 && !settings.paperGrain && !settings.showSourceBadge
+        ? "minimal"
+        : settings.paperGrain && settings.showSourceBadge
+          ? "docu"
+          : null;
+
   const handleGenerate = async () => {
     if (!inputText.trim() || isCreating) return;
     setErrorBanner(null);
@@ -195,7 +245,6 @@ export function VoxCutStudio() {
     }
   };
 
-  // Callbacks for Audio Sync mode
   const handleAudioUploaded = useCallback(
     (_projectId: string, uploadedProject: unknown) => {
       const next = uploadedProject as ProjectData;
@@ -203,6 +252,7 @@ export function VoxCutStudio() {
       setStudioMode("audio");
       setSettings(next.settings);
       setSelectedWordId(null);
+      setShowSyncDrawer(false);
       setRecentProjects((prev) => [
         next,
         ...prev.filter((p) => p.id !== next.id).slice(0, 11),
@@ -255,6 +305,9 @@ export function VoxCutStudio() {
     );
     if (next.words.length > 0) {
       setSelectedWordId((cur) => cur ?? next.words[0]?.id ?? null);
+    } else if ((next.syncedWords?.length ?? 0) > 0) {
+      // Manual transcribe-only mode: open sync editor so user sees extracted words immediately
+      setShowSyncDrawer(true);
     }
   }, []);
 
@@ -356,19 +409,83 @@ export function VoxCutStudio() {
     }
   };
 
-  // Seek Remotion Player to selected word in either Audio Sync or BPM mode
+  const readyWords = useMemo(
+    () =>
+      (project?.words ?? []).filter(
+        (w) => w.status === "ready" && w.imageUrl && w.bbox
+      ),
+    [project?.words]
+  );
+
+  // Track which word is currently playing in Remotion Player (only updates React state on word boundary!)
+  const handlePlayerFrameChange = useCallback(
+    (frame: number) => {
+      if (!project || readyWords.length === 0) return;
+
+      let activeId: string | null = null;
+      const isAudioMode =
+        project.mode === "audio" && Boolean(project.audio?.trimmedUrl);
+
+      if (isAudioMode) {
+        const currentSec =
+          frame / VIDEO_FPS - (project.audio?.syncOffsetMs ?? 0) / 1000;
+        const anticipationSec =
+          (project.audio?.highlightAnticipationMs ?? 75) / 1000;
+        const silenceMode = project.audio?.silenceMode ?? "fade";
+        const silenceThreshold = project.audio?.silenceThresholdSec ?? 0.45;
+
+        for (let i = 0; i < readyWords.length; i++) {
+          const w = readyWords[i];
+          const s = (w.startTimeSec ?? 0) - anticipationSec;
+          const next = readyWords[i + 1];
+          const e =
+            silenceMode === "fade" &&
+            (next ? (next.startTimeSec ?? 0) : 9999) - (w.endTimeSec ?? s + 0.5) >=
+              silenceThreshold
+              ? (w.endTimeSec ?? s + 0.5) + 0.2
+              : next
+                ? (next.startTimeSec ?? 0) - anticipationSec
+                : 9999;
+
+          if (currentSec >= s && currentSec < e) {
+            activeId = w.id;
+            break;
+          }
+        }
+      } else {
+        let cursor = 0;
+        for (const w of readyWords) {
+          const dur = getWordDurationInFrames(settings.bpm, w.durationOverrideSec);
+          if (frame >= cursor && frame < cursor + dur) {
+            activeId = w.id;
+            break;
+          }
+          cursor += dur;
+        }
+      }
+
+      if (activeId !== lastActiveWordRef.current) {
+        lastActiveWordRef.current = activeId;
+        setActivePlaybackWordId(activeId);
+      }
+    },
+    [project, readyWords, settings.bpm]
+  );
+
   const handleSelectWord = useCallback(
     (wordId: string) => {
       setSelectedWordId(wordId);
       if (!project) return;
 
-      const isAudioMode = project.mode === "audio" && Boolean(project.audio?.trimmedUrl);
+      const isAudioMode =
+        project.mode === "audio" && Boolean(project.audio?.trimmedUrl);
       if (isAudioMode) {
         const found = project.words.find((w) => w.id === wordId);
         if (found && found.startTimeSec !== undefined) {
+          const offsetSec = (project.audio?.syncOffsetMs ?? 0) / 1000;
           const targetFrame = Math.max(
             0,
-            Math.round(found.startTimeSec * VIDEO_FPS) + 4
+            Math.round((found.startTimeSec + offsetSec) * VIDEO_FPS) + 4
           );
           previewRef.current?.seekToFrame(targetFrame);
         }
@@ -395,14 +512,6 @@ export function VoxCutStudio() {
     [handleRegenerateWord]
   );
 
-  const readyWords = useMemo(
-    () =>
-      (project?.words ?? []).filter(
-        (w) => w.status === "ready" && w.imageUrl && w.bbox
-      ),
-    [project?.words]
-  );
-
   const selectedWord = useMemo(
     () =>
       project?.words.find((w) => w.id === selectedWordId) ??
@@ -422,23 +531,26 @@ export function VoxCutStudio() {
   const totalSec = (totalFrames / VIDEO_FPS).toFixed(1);
   const dims = VIDEO_DIMENSIONS[settings.format];
 
+  const hasAudioWords = Boolean(
+    project?.mode === "audio" &&
+      project.audio?.trimmedUrl &&
+      (project.syncedWords?.length ?? 0) > 0
+  );
+
   return (
     <div className="flex min-h-screen flex-col bg-[#09090b] text-zinc-100">
-      {/* Studio Top Bar */}
+      {/* Clean Studio Top Bar */}
       <header className="sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] bg-[#09090b]/95 px-5 py-3">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
             <div
-              className="flex h-7 w-7 items-center justify-center rounded-md font-mono text-xs font-black text-black shadow-sm"
+              className="flex h-7 w-7 items-center justify-center rounded-lg font-mono text-xs font-black text-black shadow-sm"
               style={{ backgroundColor: settings.highlighterColor }}
             >
               VC
             </div>
             <span className="text-sm font-semibold tracking-tight text-white">
-              VOXCUT
-            </span>
-            <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-zinc-400">
-              {effectiveMode === "audio" ? "Audio Sync" : "Match-Cut"}
+              VoxCut
             </span>
           </div>
 
@@ -457,15 +569,20 @@ export function VoxCutStudio() {
                     setInputText(found.inputText);
                     setSettings(found.settings);
                     setSelectedWordId(found.words[0]?.id ?? null);
+                    setShowSyncDrawer(
+                      found.mode === "audio" &&
+                        (found.syncedWords?.length ?? 0) > 0 &&
+                        found.words.length === 0
+                    );
                   }
                 }}
-                className="max-w-[230px] rounded-md border border-white/10 bg-zinc-950 px-2 py-1 text-xs text-zinc-300 outline-none focus:border-white/25"
+                className="max-w-[230px] rounded-lg border border-white/10 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-300 outline-none focus:border-white/25"
               >
                 {recentProjects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.mode === "audio" ? "♪ " : ""}
-                    {p.inputText.slice(0, 40)}
-                    {p.inputText.length > 40 ? "…" : ""}
+                    {p.inputText.slice(0, 38)}
+                    {p.inputText.length > 38 ? "…" : ""}
                   </option>
                 ))}
               </select>
@@ -475,11 +592,9 @@ export function VoxCutStudio() {
 
         <div className="flex items-center gap-2.5">
           <div className="hidden items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.02] px-2.5 py-1.5 font-mono text-[11px] text-zinc-400 md:flex">
-            <span>
-              {dims.width}×{dims.height}
-            </span>
+            <span>{settings.format}</span>
             <span className="text-zinc-600">·</span>
-            <span>{VIDEO_FPS} FPS</span>
+            <span>{dims.width}×{dims.height}</span>
             <span className="text-zinc-600">·</span>
             <span>{totalSec}s</span>
           </div>
@@ -490,7 +605,7 @@ export function VoxCutStudio() {
               className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25"
             >
               <Download className="h-3.5 w-3.5" />
-              Télécharger MP4
+              Télécharger la vidéo
             </a>
           )}
 
@@ -504,13 +619,13 @@ export function VoxCutStudio() {
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 {project?.render.status === "bundling"
-                  ? "Préparation Remotion…"
-                  : `Rendu H.264 ${project?.render.progress ?? 0}%`}
+                  ? "Préparation…"
+                  : `Export ${project?.render.progress ?? 0}%`}
               </>
             ) : (
               <>
                 <Film className="h-3.5 w-3.5" />
-                Exporter MP4 (60fps)
+                Exporter en MP4
               </>
             )}
           </button>
@@ -525,15 +640,15 @@ export function VoxCutStudio() {
 
       {project?.render.status === "error" && project.render.error && (
         <div className="border-b border-red-500/30 bg-red-500/10 px-5 py-2.5 text-xs text-red-200">
-          Erreur de rendu MP4 : {project.render.error}
+          Erreur d&apos;export MP4 : {project.render.error}
         </div>
       )}
 
       {/* Main Studio Grid */}
-      <div className="grid flex-1 grid-cols-1 lg:grid-cols-[380px_1fr]">
-        {/* Left Sidebar: Mode Switcher + Input/Audio Trimmer + Style Controls */}
+      <div className="grid flex-1 grid-cols-1 lg:grid-cols-[370px_1fr]">
+        {/* Left Sidebar: Friendly Source + Essential Visual Picks + Collapsible Advanced */}
         <aside className="flex flex-col gap-5 border-b border-white/[0.08] bg-[#0c0c0f] p-5 lg:border-b-0 lg:border-r">
-          {/* Source Mode Switcher: Texte (BPM) vs Musique (Audio Sync) */}
+          {/* Source Mode Switcher */}
           <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-zinc-950 p-1">
             <button
               type="button"
@@ -545,7 +660,7 @@ export function VoxCutStudio() {
               }`}
             >
               <Type className="h-3.5 w-3.5" />
-              Texte & BPM
+              Depuis un texte
             </button>
             <button
               type="button"
@@ -557,7 +672,7 @@ export function VoxCutStudio() {
               }`}
             >
               <Music2 className="h-3.5 w-3.5" />
-              Musique (Sync)
+              Sur une musique
             </button>
           </div>
 
@@ -567,15 +682,14 @@ export function VoxCutStudio() {
               audio={project?.mode === "audio" ? project.audio : undefined}
               settings={settings}
               onAudioUploaded={handleAudioUploaded}
-              onTranscribed={handleAudioProjectUpdated}
+              onProjectUpdated={handleAudioProjectUpdated}
             />
           ) : (
             <>
-              {/* Script Input */}
               <div>
                 <div className="mb-2 flex items-center justify-between">
-                  <label className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-                    Phrase ou mots-clés
+                  <label className="text-xs font-semibold text-zinc-200">
+                    Votre phrase ou mots-clés
                   </label>
                   <span className="font-mono text-[11px] text-zinc-500">
                     {previewTokens.length} plans
@@ -597,46 +711,10 @@ export function VoxCutStudio() {
                       onClick={() => setInputText(preset)}
                       className="rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-1 text-[10px] text-zinc-400 transition hover:border-white/20 hover:text-zinc-200"
                     >
-                      Exemple {i + 1}
+                      Idée {i + 1}
                     </button>
                   ))}
                 </div>
-
-                <div className="mt-3 grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-zinc-950 p-1">
-                  {(
-                    [
-                      { id: "smart", label: "Intelligent" },
-                      { id: "words", label: "Mot / mot" },
-                      { id: "lines", label: "Virgules" },
-                    ] as { id: TokenMode; label: string }[]
-                  ).map((mode) => (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => updateSettings({ tokenMode: mode.id })}
-                      className={`rounded-md py-1 text-[11px] font-medium transition ${
-                        settings.tokenMode === mode.id
-                          ? "bg-white/12 text-white"
-                          : "text-zinc-500 hover:text-zinc-300"
-                      }`}
-                    >
-                      {mode.label}
-                    </button>
-                  ))}
-                </div>
-
-                {previewTokens.length > 0 && (
-                  <div className="mt-2.5 flex flex-wrap gap-1">
-                    {previewTokens.map((tok, i) => (
-                      <span
-                        key={`${tok}-${i}`}
-                        className="rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300"
-                      >
-                        {tok}
-                      </span>
-                    ))}
-                  </div>
-                )}
               </div>
 
               <button
@@ -650,13 +728,13 @@ export function VoxCutStudio() {
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
                     {isScraping && project
-                      ? `Capture Playwright (${readyWords.length}/${project.words.length})…`
-                      : "Initialisation…"}
+                      ? `Création des plans (${readyWords.length}/${project.words.length})…`
+                      : "Préparation…"}
                   </>
                 ) : (
                   <>
                     <Wand2 className="h-4 w-4" />
-                    Générer les captures presse HD
+                    Créer la vidéo
                   </>
                 )}
               </button>
@@ -665,10 +743,10 @@ export function VoxCutStudio() {
 
           <hr className="border-white/[0.07]" />
 
-          {/* Format Toggle */}
+          {/* Essential 1: Format */}
           <div>
-            <span className="mb-2 block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Format vidéo
+            <span className="mb-2 block text-xs font-semibold text-zinc-300">
+              Format
             </span>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -681,7 +759,7 @@ export function VoxCutStudio() {
                 }`}
               >
                 <Monitor className="h-4 w-4" />
-                16:9 Paysage
+                16:9 YouTube
               </button>
               <button
                 type="button"
@@ -693,47 +771,16 @@ export function VoxCutStudio() {
                 }`}
               >
                 <Smartphone className="h-4 w-4" />
-                9:16 Vertical
+                9:16 Reels
               </button>
             </div>
           </div>
 
-          {/* Rythme / BPM (shown in text mode) */}
-          {studioMode === "text" && (
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-zinc-400">
-                  <Clock className="h-3.5 w-3.5" />
-                  Rythme Match-Cut
-                </span>
-                <span className="font-mono text-zinc-200">
-                  {settings.bpm} BPM · {wordSec}s/mot
-                </span>
-              </div>
-              <input
-                type="range"
-                min={45}
-                max={160}
-                step={5}
-                value={settings.bpm}
-                onChange={(e) =>
-                  updateSettings({ bpm: parseInt(e.target.value, 10) })
-                }
-                className="w-full"
-              />
-            </div>
-          )}
-
-          {/* Highlighter Color */}
+          {/* Essential 2: Highlighter Color */}
           <div>
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                Surligneur Stabilo
-              </span>
-              <span className="font-mono text-[11px] uppercase text-zinc-500">
-                {settings.highlighterColor}
-              </span>
-            </div>
+            <span className="mb-2 block text-xs font-semibold text-zinc-300">
+              Couleur du surligneur
+            </span>
             <div className="flex items-center gap-2">
               {HIGHLIGHTER_PRESETS.map((preset) => (
                 <button
@@ -753,7 +800,7 @@ export function VoxCutStudio() {
                 />
               ))}
               <label
-                title="Couleur personnalisée"
+                title="Autre couleur"
                 className="ml-auto flex h-7 cursor-pointer items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 text-[11px] text-zinc-300"
               >
                 <input
@@ -764,234 +811,272 @@ export function VoxCutStudio() {
                   }
                   className="h-4 w-4 cursor-pointer border-0 bg-transparent p-0"
                 />
-                Custom
+                Autre
               </label>
             </div>
           </div>
 
-          {/* Camera Intensity */}
+          {/* Essential 3: Quick Style Presets */}
           <div>
-            <div className="mb-1.5 flex items-center justify-between text-xs">
-              <span className="font-semibold uppercase tracking-wider text-zinc-400">
-                Dynamique Caméra & 3D
-              </span>
-              <span className="font-mono text-zinc-200">
-                {Math.round(settings.cameraIntensity * 100)}%
-              </span>
+            <span className="mb-2 block text-xs font-semibold text-zinc-300">
+              Style visuel
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: "docu", label: "Docu" },
+                  { id: "dynamic", label: "Dynamique" },
+                  { id: "minimal", label: "Épuré" },
+                ] as { id: VisualPreset; label: string }[]
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => applyVisualPreset(p.id)}
+                  className={`rounded-lg border py-2 text-xs font-medium transition ${
+                    currentPreset === p.id
+                      ? "border-white/30 bg-white/12 text-white"
+                      : "border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:border-white/15 hover:text-zinc-200"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
             </div>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={settings.cameraIntensity}
-              onChange={(e) =>
-                updateSettings({
-                  cameraIntensity: parseFloat(e.target.value),
-                })
-              }
-              className="w-full"
-            />
           </div>
 
-          {/* Documentary Atmosphere Toggles */}
-          <div className="space-y-2">
-            <span className="block text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              Texture & Sound Design
-            </span>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  updateSettings({ paperGrain: !settings.paperGrain })
-                }
-                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition ${
-                  settings.paperGrain
-                    ? "border-white/25 bg-white/10 text-white"
-                    : "border-white/[0.07] bg-white/[0.02] text-zinc-500"
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Grain papier
-              </button>
+          {/* Collapsible Pro / Advanced Visual Settings */}
+          <div className="rounded-xl border border-white/[0.07] bg-white/[0.02]">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedSidebar((v) => !v)}
+              className="flex w-full items-center justify-between px-3 py-2.5 text-xs font-medium text-zinc-400 hover:text-zinc-200"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Réglages avancés
+              </span>
+              {showAdvancedSidebar ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+            </button>
 
-              <button
-                type="button"
-                onClick={() =>
-                  updateSettings({ soundDesign: !settings.soundDesign })
-                }
-                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition ${
-                  settings.soundDesign
-                    ? "border-white/25 bg-white/10 text-white"
-                    : "border-white/[0.07] bg-white/[0.02] text-zinc-500"
-                }`}
-              >
-                {settings.soundDesign ? (
-                  <Volume2 className="h-3.5 w-3.5" />
-                ) : (
-                  <VolumeX className="h-3.5 w-3.5" />
+            {showAdvancedSidebar && (
+              <div className="space-y-4 border-t border-white/[0.06] p-3">
+                {studioMode === "text" && (
+                  <>
+                    <div>
+                      <span className="mb-1.5 block text-[11px] text-zinc-400">
+                        Découpage du texte
+                      </span>
+                      <div className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-zinc-950 p-1">
+                        {(
+                          [
+                            { id: "smart", label: "Auto" },
+                            { id: "words", label: "Mot / mot" },
+                            { id: "lines", label: "Virgules" },
+                          ] as { id: TokenMode; label: string }[]
+                        ).map((mode) => (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            onClick={() =>
+                              updateSettings({ tokenMode: mode.id })
+                            }
+                            className={`rounded-md py-1 text-[11px] font-medium transition ${
+                              settings.tokenMode === mode.id
+                                ? "bg-white/12 text-white"
+                                : "text-zinc-500 hover:text-zinc-300"
+                            }`}
+                          >
+                            {mode.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between text-xs text-zinc-400">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3 w-3" />
+                          Rythme
+                        </span>
+                        <span className="font-mono text-zinc-200">
+                          {settings.bpm} BPM ({wordSec}s)
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={45}
+                        max={160}
+                        step={5}
+                        value={settings.bpm}
+                        onChange={(e) =>
+                          updateSettings({ bpm: parseInt(e.target.value, 10) })
+                        }
+                        className="w-full"
+                      />
+                    </div>
+                  </>
                 )}
-                SFX Stabilo
-              </button>
 
-              <button
-                type="button"
-                onClick={() =>
-                  updateSettings({
-                    showSourceBadge: !settings.showSourceBadge,
-                  })
-                }
-                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition ${
-                  settings.showSourceBadge
-                    ? "border-white/25 bg-white/10 text-white"
-                    : "border-white/[0.07] bg-white/[0.02] text-zinc-500"
-                }`}
-              >
-                <Layers className="h-3.5 w-3.5" />
-                Crédit presse
-              </button>
+                <div>
+                  <span className="mb-1.5 block text-[11px] text-zinc-400">
+                    Style d&apos;animation caméra
+                  </span>
+                  <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-zinc-950 p-1">
+                    {(
+                      [
+                        { id: "varied", label: "Variée (Auto)" },
+                        { id: "smooth", label: "Cinéma doux" },
+                        { id: "stop-motion", label: "Stop-Motion" },
+                        { id: "classic", label: "Classique" },
+                      ] as { id: AnimationStyle; label: string }[]
+                    ).map((anim) => (
+                      <button
+                        key={anim.id}
+                        type="button"
+                        onClick={() =>
+                          updateSettings({ animationStyle: anim.id })
+                        }
+                        className={`rounded-md py-1 text-[11px] font-medium transition ${
+                          (settings.animationStyle ?? "varied") === anim.id
+                            ? "bg-white/12 text-white"
+                            : "text-zinc-500 hover:text-zinc-300"
+                        }`}
+                      >
+                        {anim.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-              <button
-                type="button"
-                onClick={() => setShowCrosshair((v) => !v)}
-                className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition ${
-                  showCrosshair
-                    ? "border-pink-400/40 bg-pink-500/15 text-pink-200"
-                    : "border-white/[0.07] bg-white/[0.02] text-zinc-500"
-                }`}
-              >
-                <Crosshair className="h-3.5 w-3.5" />
-                Réticule
-              </button>
-            </div>
+                <div>
+                  <div className="mb-1 flex items-center justify-between text-xs text-zinc-400">
+                    <span>Mouvement caméra &amp; 3D</span>
+                    <span className="font-mono text-zinc-200">
+                      {Math.round(settings.cameraIntensity * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={settings.cameraIntensity}
+                    onChange={(e) =>
+                      updateSettings({
+                        cameraIntensity: parseFloat(e.target.value),
+                      })
+                    }
+                    className="w-full"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({ paperGrain: !settings.paperGrain })
+                    }
+                    className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] transition ${
+                      settings.paperGrain
+                        ? "border-white/25 bg-white/10 text-white"
+                        : "border-white/[0.07] bg-white/[0.02] text-zinc-500"
+                    }`}
+                  >
+                    <Sparkles className="h-3 w-3" />
+                    Grain papier
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({ soundDesign: !settings.soundDesign })
+                    }
+                    className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] transition ${
+                      settings.soundDesign
+                        ? "border-white/25 bg-white/10 text-white"
+                        : "border-white/[0.07] bg-white/[0.02] text-zinc-500"
+                    }`}
+                  >
+                    {settings.soundDesign ? (
+                      <Volume2 className="h-3 w-3" />
+                    ) : (
+                      <VolumeX className="h-3 w-3" />
+                    )}
+                    SFX Stabilo
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateSettings({
+                        showSourceBadge: !settings.showSourceBadge,
+                      })
+                    }
+                    className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] transition ${
+                      settings.showSourceBadge
+                        ? "border-white/25 bg-white/10 text-white"
+                        : "border-white/[0.07] bg-white/[0.02] text-zinc-500"
+                    }`}
+                  >
+                    <Layers className="h-3 w-3" />
+                    Crédit presse
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowCrosshair((v) => !v)}
+                    className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-[11px] transition ${
+                      showCrosshair
+                        ? "border-pink-400/40 bg-pink-500/15 text-pink-200"
+                        : "border-white/[0.07] bg-white/[0.02] text-zinc-500"
+                    }`}
+                  >
+                    <Crosshair className="h-3 w-3" />
+                    Réticule
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </aside>
 
-        {/* Main Workspace: Stepper + Live Remotion Player + Sync Editor + Activity + Filmstrip */}
+        {/* Main Stage: Player + Live Playhead Word Strip + Expandable Sync Editor + Filmstrip */}
         <main className="flex flex-col gap-5 p-5 lg:p-6">
-          {/* 3-Step Visual Workflow Stepper (Audio Sync Mode) */}
-          {studioMode === "audio" && (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {/* Step 1: Audio */}
-              {(() => {
-                const done = Boolean(project?.mode === "audio" && project.audio?.trimmedUrl);
-                const hasSrc = Boolean(project?.mode === "audio" && project.audio?.sourceUrl);
-                return (
-                  <div
-                    className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 ${
-                      done
-                        ? "border-emerald-500/25 bg-emerald-500/[0.05]"
-                        : hasSrc
-                          ? "border-white/20 bg-white/[0.04]"
-                          : "border-white/[0.07] bg-[#111114]"
-                    }`}
-                  >
-                    {done ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                    ) : (
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/10 font-mono text-[10px] font-bold text-zinc-200">
-                        1
-                      </span>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold text-zinc-100">
-                        Extrait audio
-                      </p>
-                      <p className="truncate text-[10px] text-zinc-400">
-                        {done
-                          ? `Découpé (${project?.audio?.trimmedDurationSec?.toFixed(1)}s) + Whisper OK`
-                          : hasSrc
-                            ? "Choisissez la plage puis transcrivez"
-                            : "Importez un morceau à gauche"}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Step 2: Mini IA & Sync */}
-              {(() => {
-                const hasWords = Boolean(
-                  project?.mode === "audio" && (project.syncedWords?.length ?? 0) > 0
-                );
-                const aiDone = Boolean(project?.mode === "audio" && project.aiPlan);
-                return (
-                  <div
-                    className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 ${
-                      aiDone
-                        ? "border-emerald-500/25 bg-emerald-500/[0.05]"
-                        : hasWords
-                          ? "border-amber-400/30 bg-amber-400/[0.06]"
-                          : "border-white/[0.07] bg-[#111114] opacity-60"
-                    }`}
-                  >
-                    {aiDone ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                    ) : (
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/10 font-mono text-[10px] font-bold text-zinc-200">
-                        2
-                      </span>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold text-zinc-100">
-                        Paroles &amp; Mini IA
-                      </p>
-                      <p className="truncate text-[10px] text-zinc-400">
-                        {aiDone
-                          ? `Mini IA : ${project?.aiPlan?.outputCutCount} plans · ${project?.aiPlan?.theme}`
-                          : hasWords
-                            ? `${project?.syncedWords?.length} mots détectés — lancez la Mini IA`
-                            : "En attente de transcription"}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Step 3: Captures & Export */}
-              {(() => {
-                const total = project?.mode === "audio" ? project.words.length : 0;
-                const ready = project?.mode === "audio" ? readyWords.length : 0;
-                const done = total > 0 && ready === total && !isScraping;
-                return (
-                  <div
-                    className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 ${
-                      done
-                        ? "border-emerald-500/25 bg-emerald-500/[0.05]"
-                        : isScraping
-                          ? "border-white/25 bg-white/[0.05]"
-                          : "border-white/[0.07] bg-[#111114] opacity-60"
-                    }`}
-                  >
-                    {done ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
-                    ) : isScraping ? (
-                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-zinc-200" />
-                    ) : (
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white/10 font-mono text-[10px] font-bold text-zinc-200">
-                        3
-                      </span>
-                    )}
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-semibold text-zinc-100">
-                        Captures &amp; MP4
-                      </p>
-                      <p className="truncate text-[10px] text-zinc-400">
-                        {isScraping
-                          ? `Capture Playwright (${ready}/${total})…`
-                          : done
-                            ? `${ready}/${total} plans prêts à exporter`
-                            : "Lancez les captures depuis l'étape 2"}
-                      </p>
-                    </div>
-                  </div>
-                );
-              })()}
+          {/* Live Progress Banner while scraping */}
+          {isScraping && project && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-300/25 bg-amber-300/[0.07] px-4 py-2.5 text-xs text-amber-100">
+              <div className="flex items-center gap-2.5">
+                <Loader2 className="h-4 w-4 animate-spin text-amber-300" />
+                <span>
+                  Création des plans presse HD en cours (
+                  <strong>
+                    {readyWords.length} / {project.words.length}
+                  </strong>
+                  )… L&apos;aperçu se met à jour en direct.
+                </span>
+              </div>
+              <div className="hidden h-1.5 w-32 overflow-hidden rounded-full bg-black/40 sm:block">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.round(
+                      (readyWords.length / Math.max(1, project.words.length)) *
+                        100
+                    )}%`,
+                    backgroundColor: settings.highlighterColor,
+                  }}
+                />
+              </div>
             </div>
           )}
 
-          {/* Player Stage */}
-          <section className="flex flex-col items-center justify-center rounded-2xl border border-white/[0.07] bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.04),_transparent_65%)] p-4 lg:p-6">
+          {/* Hero Remotion Player Stage */}
+          <section className="flex flex-col items-center gap-4 rounded-2xl border border-white/[0.07] bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.045),_transparent_65%)] p-4 lg:p-6">
             <RemotionPreview
               ref={previewRef}
               words={project?.words ?? []}
@@ -999,14 +1084,72 @@ export function VoxCutStudio() {
               mode={effectiveMode}
               audio={project?.audio}
               showCrosshair={showCrosshair}
+              onFrameChange={handlePlayerFrameChange}
             />
+
+            {/* Live Playhead-Synced Word Cue Bar */}
+            {(readyWords.length > 0 || hasAudioWords) && (
+              <div className="flex w-full flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-3">
+                <div className="flex flex-1 flex-wrap items-center gap-1.5">
+                  {readyWords.map((w) => {
+                    const isPlayingNow = activePlaybackWordId === w.id;
+                    const isSelected = selectedWord?.id === w.id;
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => handleSelectWord(w.id)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
+                          isPlayingNow
+                            ? "scale-[1.03] text-black shadow-sm"
+                            : isSelected
+                              ? "border border-white/30 bg-white/12 text-white"
+                              : "border border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:border-white/20 hover:text-white"
+                        }`}
+                        style={
+                          isPlayingNow
+                            ? { backgroundColor: settings.highlighterColor }
+                            : undefined
+                        }
+                      >
+                        {w.word}
+                      </button>
+                    );
+                  })}
+                  {effectiveMode === "audio" &&
+                    readyWords.length > 0 &&
+                    activePlaybackWordId === null && (
+                      <span className="rounded-lg border border-dashed border-white/10 px-2 py-1 font-mono text-[10px] text-zinc-500">
+                        ⏸ Respiration instrumentale
+                      </span>
+                    )}
+                </div>
+
+                {hasAudioWords && (
+                  <button
+                    type="button"
+                    onClick={() => setShowSyncDrawer((v) => !v)}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition ${
+                      showSyncDrawer
+                        ? "border-white/30 bg-white/12 text-white"
+                        : "border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]"
+                    }`}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    {showSyncDrawer
+                      ? "Masquer l'éditeur de synchro"
+                      : "Ajuster paroles & synchro"}
+                  </button>
+                )}
+              </div>
+            )}
           </section>
 
-          {/* Word-Level Audio Sync Editor (visible in Audio Sync mode once transcribed) */}
-          {project?.mode === "audio" &&
-            project.audio?.trimmedUrl &&
-            project.syncedWords &&
-            project.syncedWords.length > 0 && (
+          {/* Expandable Step 2: Synced Words & Mini IA Editor */}
+          {hasAudioWords &&
+            showSyncDrawer &&
+            project?.audio &&
+            project.syncedWords && (
               <SyncedWordsEditor
                 projectId={project.id}
                 audio={project.audio}
@@ -1024,20 +1167,61 @@ export function VoxCutStudio() {
               />
             )}
 
-          {/* Live Pipeline Activity Strip (shows exact Mini IA, Auto-Split, and Capture events) */}
+          {/* Filmstrip of Captured Sequences */}
+          {project && project.words.length > 0 && (
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+                    Plans de la vidéo
+                  </h2>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-zinc-400">
+                    {readyWords.length === project.words.length && !isScraping && (
+                      <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                    )}
+                    {readyWords.length} / {project.words.length} prêts
+                  </span>
+                </div>
+                <span className="text-[11px] text-zinc-500">
+                  Cliquez sur un plan pour recadrer ou changer d&apos;article
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                {project.words.map((word) => (
+                  <WordFilmstripCard
+                    key={word.id}
+                    word={word}
+                    selected={selectedWord?.id === word.id}
+                    highlighterColor={settings.highlighterColor}
+                    onSelect={handleSelectWord}
+                    onRegenerate={handleCardRegenerate}
+                  />
+                ))}
+              </div>
+
+              {selectedWord && (
+                <WordInspector
+                  word={selectedWord}
+                  highlighterColor={settings.highlighterColor}
+                  onUpdateFraming={handleUpdateFraming}
+                  onRegenerate={handleRegenerateWord}
+                />
+              )}
+            </section>
+          )}
+
+          {/* Subtle Collapsible Activity Log at bottom */}
           {project?.activityLog && project.activityLog.length > 0 && (
-            <div className="rounded-xl border border-white/[0.07] bg-[#111114] px-3.5 py-2">
+            <div className="rounded-xl border border-white/[0.06] bg-[#111114]/70 px-3.5 py-2">
               <button
                 type="button"
                 onClick={() => setShowActivityLog((v) => !v)}
                 className="flex w-full items-center justify-between gap-3 text-left"
               >
-                <div className="flex min-w-0 items-center gap-2 text-xs">
-                  <Activity className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                  <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-zinc-500">
-                    Journal ({project.activityLog.length})
-                  </span>
-                  <span className="truncate text-zinc-300">
+                <div className="flex min-w-0 items-center gap-2 text-[11px]">
+                  <Activity className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                  <span className="truncate text-zinc-400">
                     {project.activityLog[0].message}
                   </span>
                 </div>
@@ -1080,47 +1264,6 @@ export function VoxCutStudio() {
                 </ul>
               )}
             </div>
-          )}
-
-          {/* Filmstrip of Captured Words */}
-          {project && project.words.length > 0 && (
-            <section className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-                    Séquences capturées
-                  </h2>
-                  <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-zinc-400">
-                    {readyWords.length} / {project.words.length} prêts
-                  </span>
-                </div>
-                <span className="text-[11px] text-zinc-500">
-                  Cliquez sur un plan pour ajuster le cadrage ou changer d&apos;article
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-                {project.words.map((word) => (
-                  <WordFilmstripCard
-                    key={word.id}
-                    word={word}
-                    selected={selectedWord?.id === word.id}
-                    highlighterColor={settings.highlighterColor}
-                    onSelect={handleSelectWord}
-                    onRegenerate={handleCardRegenerate}
-                  />
-                ))}
-              </div>
-
-              {selectedWord && (
-                <WordInspector
-                  word={selectedWord}
-                  highlighterColor={settings.highlighterColor}
-                  onUpdateFraming={handleUpdateFraming}
-                  onRegenerate={handleRegenerateWord}
-                />
-              )}
-            </section>
           )}
         </main>
       </div>

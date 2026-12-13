@@ -37,27 +37,48 @@ export interface TranscribeResult {
 }
 
 const HALLUCINATION_PHRASES = [
-  "musique",
-  "générique",
-  "generique",
+  "musique de fin",
+  "musique d'outro",
+  "de fin de vidéo",
+  "de fin de video",
+  "fin de la vidéo",
+  "générique de fin",
+  "generique de fin",
+  "je vous fais à la prochaine",
+  "à la prochaine",
   "sous-titres",
   "sous-titrage",
   "merci d'avoir regardé",
   "abonnez-vous",
   "amara.org",
-  "outro",
-  "instrumental",
   "applaudissements",
-  "music",
-  "subtitles",
+  "subtitles by",
   "thank you for watching",
 ];
+
+const SHORT_HALLUCINATION_WORDS = new Set([
+  "musique",
+  "générique",
+  "generique",
+  "outro",
+  "instrumental",
+  "music",
+]);
+
+function normalizeAlpha(str: string): string {
+  return str
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
 
 function cleanSpokenWord(raw: string): string {
   return raw
     .replace(/\[[^\]]*\]/g, "")
     .replace(/\([^)]*\)/g, "")
     .replace(/\*[^*]*\*/g, "")
+    .replace(/[\u0400-\u06FF\u0590-\u05FF\u4E00-\u9FFF]+/g, "")
     .replace(/[♪♫★•*]+/g, "")
     .replace(/^[\s.,;:!?«»"“”()[\]{}—–-]+/, "")
     .replace(/[\s.,;:!?«»"“”()[\]{}—–-]+$/, "")
@@ -65,13 +86,41 @@ function cleanSpokenWord(raw: string): string {
     .trim();
 }
 
+function computeLyricsOverlap(
+  words: SyncedWordItem[],
+  referenceLyrics?: string
+): number | null {
+  if (!referenceLyrics?.trim() || words.length === 0) return null;
+
+  const refSet = new Set(
+    referenceLyrics
+      .split(/\s+/)
+      .map(normalizeAlpha)
+      .filter((t) => t.length >= 3)
+  );
+  if (refSet.size < 3) return null;
+
+  const spokenTokens = words
+    .map((w) => normalizeAlpha(w.word))
+    .filter((t) => t.length >= 3);
+  if (spokenTokens.length === 0) return 0;
+
+  let hits = 0;
+  for (const tok of spokenTokens) {
+    if (refSet.has(tok)) hits++;
+  }
+  return hits / spokenTokens.length;
+}
+
 /**
- * Detects classic Whisper music hallucinations ("*Musique d'outro*",
- * "de fin de vidéo de fin de vidéo", "Sous-titres...", or near-empty output).
+ * Detects Whisper music hallucinations ("Musique de fin de vidéo...",
+ * "je vous fais à la prochaine", repetition loops, near-empty output, OR
+ * near-zero lexical overlap when official reference lyrics are known!).
  */
 function looksLikeWhisperHallucination(
   words: SyncedWordItem[],
-  clipDurationSec: number
+  clipDurationSec: number,
+  referenceLyrics?: string
 ): boolean {
   if (words.length === 0) return true;
   if (clipDurationSec >= 3.5 && words.length <= 2) return true;
@@ -80,9 +129,15 @@ function looksLikeWhisperHallucination(
     .map((w) => w.word.toLowerCase())
     .join(" ");
 
+  // Explicit YouTube/subtitle hallucination phrases ALWAYS fail regardless of word count
+  if (HALLUCINATION_PHRASES.some((phrase) => joined.includes(phrase))) {
+    return true;
+  }
+
+  // Short-clip single hallucination keywords
   if (
-    HALLUCINATION_PHRASES.some((phrase) => joined.includes(phrase)) &&
-    words.length <= 14
+    words.length <= 5 &&
+    words.some((w) => SHORT_HALLUCINATION_WORDS.has(w.word.toLowerCase()))
   ) {
     return true;
   }
@@ -90,9 +145,16 @@ function looksLikeWhisperHallucination(
   // Detect repetition loops like "de fin de vidéo de fin de vidéo..."
   if (words.length >= 6) {
     const unique = new Set(words.map((w) => w.word.toLowerCase()));
-    if (unique.size / words.length < 0.35) {
+    if (unique.size / words.length < 0.42) {
       return true;
     }
+  }
+
+  // Cross-validate against known LRCLIB/reference lyrics: if Whisper didn't hear at least
+  // 22% of the actual reference words, it hallucinated over the beat!
+  const overlap = computeLyricsOverlap(words, referenceLyrics);
+  if (overlap !== null && overlap < 0.22) {
+    return true;
   }
 
   return false;
@@ -343,19 +405,30 @@ async function transcribeViaLocalWhisperCpp(params: {
   referenceLyrics?: string;
   promptHint?: string;
   clipDurationSec: number;
+  skipNoTimestampFallback?: boolean;
 }): Promise<TranscribeResult> {
-  const { audioPath, language, referenceLyrics, promptHint, clipDurationSec } =
-    params;
+  const {
+    audioPath,
+    language,
+    referenceLyrics,
+    promptHint,
+    clipDurationSec,
+    skipNoTimestampFallback = false,
+  } = params;
   const model = getConfiguredWhisperModel();
 
   await ensureLocalWhisperReady(model);
 
-  const effectivePrompt =
+  const effectivePrompt = (
     referenceLyrics?.trim() ||
     promptHint?.trim() ||
     (language === "en"
-      ? "Sung song lyrics without music tags:"
-      : "Paroles chantées en français sans balises :");
+      ? "Sung song lyrics without music tags"
+      : "Paroles chantées en français sans balises")
+  )
+    .replace(/\r?\n+/g, ", ")
+    .replace(/\s+/g, " ")
+    .trim();
 
   const additionalArgs: [string, string][] = [
     ["--prompt", effectivePrompt.slice(0, 380)],
@@ -382,17 +455,62 @@ async function transcribeViaLocalWhisperCpp(params: {
   });
 
   const { captions } = toCaptions({ whisperCppOutput });
-  const rawWords = captions.map((cap) => ({
-    word: cap.text,
-    start: cap.startMs / 1000,
-    end: cap.endMs / 1000,
-  }));
+
+  // Use Whisper's acoustic DTW alignment (`cap.timestampMs = t_dtw * 10`) instead of
+  // coarse segment-interpolated `offsets.from`. Subtract 90ms consonant-onset lead
+  // because DTW locks to the vowel energy peak slightly after the word begins.
+  const DTW_ONSET_LEAD_SEC = 0.09;
+  const dtwStartsSec: number[] = captions.map((cap) => {
+    if (
+      typeof cap.timestampMs === "number" &&
+      Number.isFinite(cap.timestampMs) &&
+      cap.timestampMs >= 0 &&
+      cap.timestampMs <= clipDurationSec * 1000 + 200
+    ) {
+      return Math.max(0, cap.timestampMs / 1000 - DTW_ONSET_LEAD_SEC);
+    }
+    return cap.startMs / 1000;
+  });
+
+  for (let i = 1; i < dtwStartsSec.length; i++) {
+    if (dtwStartsSec[i] < dtwStartsSec[i - 1] + 0.03) {
+      dtwStartsSec[i] = dtwStartsSec[i - 1] + 0.06;
+    }
+  }
+
+  const rawWords = captions.map((cap, idx) => {
+    const start = dtwStartsSec[idx];
+    const cleanWord = cleanSpokenWord(cap.text);
+    const nextStart =
+      idx < dtwStartsSec.length - 1
+        ? dtwStartsSec[idx + 1]
+        : Math.min(clipDurationSec, Math.max(start + 0.35, cap.endMs / 1000));
+    const maxNaturalDur = Math.max(
+      0.24,
+      Math.min(0.95, cleanWord.length * 0.085 + 0.22)
+    );
+    const gapToNext = nextStart - start;
+    const end =
+      gapToNext > maxNaturalDur + 0.3
+        ? start + maxNaturalDur
+        : Math.max(start + 0.08, Math.min(clipDurationSec, nextStart));
+
+    return {
+      word: cap.text,
+      start,
+      end,
+    };
+  });
 
   const detectedLang = whisperCppOutput.result?.language || language || "fr";
   let finalized = finalizeWordList(rawWords, clipDurationSec, referenceLyrics);
 
-  // If DTW pass hallucinated (*Musique*, repetition loop...), try clean non-loop fallback
-  if (looksLikeWhisperHallucination(finalized, clipDurationSec)) {
+  // If DTW pass hallucinated (*Musique*, repetition loop, or wrong lyrics), try clean non-loop fallback
+  // ONLY when we don't have exact LRCLIB synced timestamps waiting to rescue cleanly!
+  if (
+    !skipNoTimestampFallback &&
+    looksLikeWhisperHallucination(finalized, clipDurationSec, referenceLyrics)
+  ) {
     console.warn(
       "[VoxCut Audio] Hallucination musicale détectée sur Whisper DTW — tentative de secours sans boucle..."
     );
@@ -403,7 +521,7 @@ async function transcribeViaLocalWhisperCpp(params: {
       effectivePrompt,
       clipDurationSec
     );
-    if (!looksLikeWhisperHallucination(rescued, clipDurationSec)) {
+    if (!looksLikeWhisperHallucination(rescued, clipDurationSec, referenceLyrics)) {
       finalized = referenceLyrics?.trim()
         ? alignLyricsToTimestamps(rescued, referenceLyrics)
         : rescued;
@@ -516,13 +634,15 @@ export async function transcribeAudioWords(params: {
       referenceLyrics: effectiveLyrics,
       promptHint: lrclibExcerptText,
       clipDurationSec,
+      skipNoTimestampFallback: Boolean(lrclibSyncedLrc),
     });
   }
 
-  // Step 3: If Whisper hallucinated on heavy autotune/instrumentals, rescue with exact LRCLIB synced lyrics!
+  // Step 3: If Whisper hallucinated on heavy autotune/instrumentals (or missed the real lyrics),
+  // rescue cleanly with exact LRCLIB synced lyrics for [trimStartSec, trimEndSec]!
   if (
     lrclibSyncedLrc &&
-    looksLikeWhisperHallucination(result.words, clipDurationSec)
+    looksLikeWhisperHallucination(result.words, clipDurationSec, effectiveLyrics)
   ) {
     const lrcWords = parseSyncedLrcToWords(
       lrclibSyncedLrc,

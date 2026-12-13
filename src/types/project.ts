@@ -4,6 +4,8 @@ export type ProjectMode = "text" | "audio";
 
 export type TokenMode = "smart" | "words" | "lines";
 
+export type AnimationStyle = "varied" | "smooth" | "stop-motion" | "classic";
+
 export type WordCaptureStatus =
   | "pending"
   | "searching"
@@ -136,6 +138,8 @@ export interface ProjectSettings {
   showSourceBadge: boolean;
   /** Camera zoom + 3D parallax intensity (0 - 1) */
   cameraIntensity: number;
+  /** Camera & highlighter choreography preset */
+  animationStyle?: AnimationStyle;
   tokenMode: TokenMode;
   /** Optional editorial theme (e.g. "société économie") to keep press captures cohesive */
   editorialTheme?: string;
@@ -236,6 +240,7 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   soundDesign: true,
   showSourceBadge: true,
   cameraIntensity: 0.75,
+  animationStyle: "varied",
   tokenMode: "smart",
   editorialTheme: "",
   autoSplitOnFail: true,

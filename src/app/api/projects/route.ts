@@ -18,6 +18,9 @@ const CreateProjectSchema = z.object({
       soundDesign: z.boolean().optional(),
       showSourceBadge: z.boolean().optional(),
       cameraIntensity: z.number().min(0).max(1).optional(),
+      animationStyle: z
+        .enum(["varied", "smooth", "stop-motion", "classic"])
+        .optional(),
       tokenMode: z.enum(["smart", "words", "lines"]).optional(),
       editorialTheme: z.string().max(160).optional(),
       autoSplitOnFail: z.boolean().optional(),

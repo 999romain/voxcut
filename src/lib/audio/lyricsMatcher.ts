@@ -123,25 +123,39 @@ export function parseSyncedLrcToWords(
   if (lines.length === 0) return [];
 
   const clipDur = Math.max(0.5, trimEndSec - trimStartSec);
+  // Crowd-sourced LRCLIB timestamps have ~120ms human reaction delay; compensate upfront
+  const LRC_REACTION_LEAD_SEC = 0.12;
   const out: SyncedWordItem[] = [];
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const nextLineStart = lines[i + 1]?.startSec ?? trimEndSec;
+    const lineStartAbs = Math.max(0, line.startSec - LRC_REACTION_LEAD_SEC);
+    const nextLineStartAbs = lines[i + 1]
+      ? Math.max(lineStartAbs + 0.3, lines[i + 1].startSec - LRC_REACTION_LEAD_SEC)
+      : trimEndSec;
 
-    // Keep lines that start inside the trimmed excerpt (or started just before and sing into it)
-    const lineNaturalSpan = Math.max(
-      0.8,
-      Math.min(nextLineStart - line.startSec, line.text.length * 0.085 + 0.55)
+    const availableWindow = Math.max(0.35, nextLineStartAbs - lineStartAbs);
+    // Realistic singing/rap cadence (~0.052s/char + 0.18s) so words inside the line
+    // don't drift late and natural breaths before the next line are preserved!
+    const naturalSingingSpan = Math.max(
+      0.65,
+      Math.min(availableWindow * 0.88, line.text.length * 0.052 + 0.18)
     );
-    const lineEndAbs = Math.min(nextLineStart, line.startSec + lineNaturalSpan);
+    // Keep at least a 0.36s breath separation before next line whenever availableWindow allows,
+    // preventing the Mini IA from gluing the last word of line N to the first word of line N+1
+    const lineEndAbs =
+      availableWindow > naturalSingingSpan + 0.36
+        ? lineStartAbs + naturalSingingSpan
+        : Math.min(nextLineStartAbs - Math.min(0.12, availableWindow * 0.1), lineStartAbs + naturalSingingSpan);
 
-    if (lineEndAbs <= trimStartSec + 0.1 || line.startSec >= trimEndSec - 0.08) {
+    if (
+      lineEndAbs <= trimStartSec + 0.1 ||
+      lineStartAbs >= trimEndSec - 0.08 ||
+      // Skip tiny clipped tails (< 0.4s) from a verse that ended right as the trim began
+      (lineStartAbs < trimStartSec - 0.3 && lineEndAbs - trimStartSec < 0.4)
+    ) {
       continue;
     }
-
-    const relStart = Math.max(0, line.startSec - trimStartSec);
-    const relEnd = Math.min(clipDur, Math.max(relStart + 0.2, lineEndAbs - trimStartSec));
 
     const words = line.text
       .split(/\s+/)
@@ -155,10 +169,10 @@ export function parseSyncedLrcToWords(
     if (words.length === 0) continue;
 
     // If line started slightly before trimStartSec, skip proportional leading words
-    const fullLineDur = Math.max(0.2, lineEndAbs - line.startSec);
+    const fullLineDur = Math.max(0.2, lineEndAbs - lineStartAbs);
     const clippedLeadRatio =
-      line.startSec < trimStartSec
-        ? Math.min(0.85, (trimStartSec - line.startSec) / fullLineDur)
+      lineStartAbs < trimStartSec
+        ? Math.min(0.85, (trimStartSec - lineStartAbs) / fullLineDur)
         : 0;
 
     const totalChars = words.reduce((s, w) => s + Math.max(2, w.length), 0);
@@ -173,8 +187,8 @@ export function parseSyncedLrcToWords(
       if (fracEnd <= clippedLeadRatio) continue;
 
       const adjStart =
-        line.startSec + fracStart * fullLineDur - trimStartSec;
-      const adjEnd = line.startSec + fracEnd * fullLineDur - trimStartSec;
+        lineStartAbs + fracStart * fullLineDur - trimStartSec;
+      const adjEnd = lineStartAbs + fracEnd * fullLineDur - trimStartSec;
 
       const s = Math.round(Math.max(0, Math.min(clipDur - 0.06, adjStart)) * 1000) / 1000;
       const e =

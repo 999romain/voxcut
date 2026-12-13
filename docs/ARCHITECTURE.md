@@ -30,13 +30,14 @@ flowchart LR
    - Utilise `settings.editorialTheme` (jamais de mots bruts/argot des paroles) afin de conserver des sources presse cohérentes.
 2. **Nettoyage CMP (`popupCleaner.ts`) :**
    - Une seule passe JS parallèle sur toutes les `frames` (clique Didomi, OneTrust, Quantcast, Cookiebot, Axeptio, textes FR/EN) + injection CSS + masquage des modals `fixed`/`sticky` et rétablissement du scroll.
-3. **Repérage & Centrage (`domLocator.ts`) :**
-   - `TreeWalker` sur les nœuds texte en excluant `nav/header/footer/aside` et les bandeaux Wikipédia (`.hatnote`, `.homonymie`, `.infobox`, `.navbox`).
-   - Scoring éditorial privilégiant `<article>`, `<main>`, `<p>` longs et occurrences sur une seule ligne.
-   - `Range.getBoundingClientRect()` → `window.scrollTo` pour centrer le mot au milieu du viewport `1440×810` → vérification `elementsFromPoint()` contre tout bandeau résiduel → mesure finale `(x, y, width, height)` et coordonnées normalisées `(nx, ny, nWidth, nHeight)`.
-4. **Capture HiDPI (`captureService.ts`) :**
+3. **Repérage & Centrage strict (`domLocator.ts`) :**
+   - `TreeWalker` sur les nœuds texte en excluant `nav/header/footer/aside`, `<figure>`, `<figcaption>`, carrousels (`.carousel`, `.slider`, `.swiper`), textes masqués (`sr-only`, `visually-hidden`, `clip`, `overflow: hidden`) et bandeaux Wikipédia (`.hatnote`, `.homonymie`, `.infobox`, `.navbox`).
+   - **Intégrité mono-ligne :** `getVisualLineRects(range)` rejette toute occurrence coupée sur 2 lignes afin qu'un groupe multi-mots ne soit jamais surligné à moitié.
+   - `Range.getBoundingClientRect()` → `window.scrollTo` pour centrer le mot au milieu du viewport `1440×810` → sonde `elementsFromPoint()` sur **3 points horizontaux** (gauche, centre, droite) pour rejeter tout texte recouvert par une image/carrousel → mesure finale `(x, y, width, height)` et coordonnées normalisées `(nx, ny, nWidth, nHeight)`.
+4. **Capture HiDPI & secours garanti (`captureService.ts`) :**
    - Capture master en **PNG sans perte à `deviceScaleFactor: 3`** (`4320×2430`) pour préserver une netteté d'impression sous zoom 3×.
    - Capture d'une vignette JPEG recadrée (`460×240`, `scale: "css"`, ~15–30 Ko) pour le filmstrip UI.
+   - En dernier recours sur les mots/expressions introuvables en presse (argot, contractions), génération d'une coupure éditoriale locale `archive.presse` avec `white-space: nowrap` sur la phrase cible (taux de succès 100 %).
 
 ---
 
@@ -60,7 +61,10 @@ flowchart TD
     SPLIT --> CAP
 ```
 
-- **Auto-Split récursif (`audioProjectRunner.ts`) :** lorsqu'un groupe multi-mots échoue en correspondance exacte (`strictPhrase: true`), `smartSplitPhrase()` le découpe sur la meilleure frontière grammaticale/idiomatique (ex. `appâté par l'appât du gain` → `appâté` + `l'appât du gain`) en réutilisant les timestamps exacts de `rawSyncedWords`, jusqu'à profondeur `2`.
+- **Synchronisation acoustique calibrée (`transcribeService.ts` & `lyricsMatcher.ts`) :**
+  - `whisper.cpp` utilise `cap.timestampMs` (`t_dtw * 10`) compensé de **`-90 ms`** (attaque consonantique) avec un `--prompt` mono-ligne propre.
+  - Si une hallucination YouTube ou un recouvrement lexical `< 22 %` avec LRCLIB est détecté, le moteur bascule prioritairement sur **`lrclib-sync`** (timestamps `[mm:ss.xx]` compensés **`-120 ms`**, cadence vocale `0.052s/caractère` et séparation entre vers).
+- **Groupement lisible & Auto-Split mesuré (`editorialPlanner.ts` & `audioProjectRunner.ts`) :** la Mini IA cible des groupes de **2 à 4 mots (~0,95 s–1,7 s/plan)** avec lissage des orphelins `< 0,42 s`. L'Auto-Split ne redécoupe que les longues phrases (`≥ 4 mots` ou `≥ 1,55 s`) pour éviter les flashs illisibles.
 
 ---
 
@@ -75,14 +79,15 @@ Pour une capture de dimensions logiques `(imgW, imgH)` contenant un mot de boît
   `focalY = canvasH * (0.5 + framing.offsetY / 100)`
 - Facteur de zoom éditorial `baseScale` adapté à la taille du mot puis multiplié par `framing.zoom`.
 - **Rastérisation native :** les dimensions CSS du calque papier **et** de l'overlay SVG Stabilo sont directement multipliées par `baseScale` (`layoutW = imgW * baseScale`, `layoutH = imgH * baseScale`), positionnées à `(focalX - wordCenterX * baseScale, focalY - wordCenterY * baseScale)` avec `transformOrigin` au centre exact du mot.
-- La propriété CSS `transform` n'applique que le faible delta dynamique Ken Burns (`~0.95 → 1.09`) et la parallaxe 3D (`rotateX/Y/Z`) : le mot reste rigoureusement immobile au point focal d'un cut à l'autre et la typographie reste nette sans upscaling GPU 1×.
+- La propriété CSS `transform` applique uniquement le faible delta dynamique (`translate3d` + `scale` + `rotateX/Y/Z`) selon **6 chorégraphies caméra variées** (`push-in`, `pull-back`, `pan-glide`, `snap-tilt`, `depth-sweep`, `stop-motion` 15 fps) combinées à **3 styles de Stabilo** (`chisel-sweep`, `double-pass`, `ink-stamp`) : le mot reste rigoureusement lisible au point focal et la typographie reste nette sans upscaling GPU 1×.
 
 ### Timeline synchronisée & gestion des vides (`MatchCutComposition.tsx`)
 En mode `audio` (`fps = 60`) :
 - Pour chaque plan `i` :
   - `startSec = word[i].startTimeSec + syncOffsetMs / 1000`
   - `endSec = word[i].endTimeSec + syncOffsetMs / 1000`
-  - `cutFrame[i] = max(0, round((startSec - highlightAnticipationMs / 1000) * fps))`
+  - `cutFrame[i] = max(0, round((startSec - highlightAnticipationMs / 1000) * fps))` *(anticipation par défaut : `120 ms`)*
+  - `highlightSweepFrames = clamp(round((endSec - startSec) * fps * 0.5), 8, 24)` *(vitesse du Stabilo calée sur le débit vocal)*
 - **Silences (`silenceMode === "fade"` et `gap >= silenceThresholdSec`) :**
   - *Intro instrumentale :* si `startSec[0] >= silenceThresholdSec`, la piste reste sur le fond sombre texturé + grain papier jusqu'à `cutFrame[0]`.
   - *Pauses entre phrases :* le plan `i` conserve une courte queue de lecture (`180 ms`) puis effectue un fondu sortant (`9 frames`) vers le fond texturé jusqu'à `cutFrame[i+1]`.

@@ -13,12 +13,18 @@ export interface LocatedWordResult {
  * Self-contained browser-side DOM walker script kept as a raw JS string so
  * bundlers (esbuild / tsx / SWC / Next.js) never inject Node-side helpers
  * like `__name(...)` into `page.evaluate()`.
+ *
+ * Guarantees:
+ *  - Skips hidden, sr-only, clipped, carousel/figure, and hatnote elements
+ *  - Requires multi-word phrases to sit cleanly on ONE single visual line
+ *  - Verifies via `elementsFromPoint` across left/center/right that no <img>,
+ *    carousel slide, or overlay obscures the actual text before accepting it
  */
 const BROWSER_LOCATOR_FN = `(async function ({ rawWord, dpr }) {
   const SKIP_TAGS = new Set([
     "SCRIPT", "STYLE", "NOSCRIPT", "SVG", "NAV", "HEADER", "FOOTER",
     "ASIDE", "FORM", "BUTTON", "SELECT", "OPTION", "TEXTAREA", "INPUT",
-    "CODE", "PRE", "KBD", "SAMP", "IFRAME", "CANVAS"
+    "CODE", "PRE", "KBD", "SAMP", "IFRAME", "CANVAS", "FIGURE", "FIGCAPTION"
   ]);
 
   const escapeRegex = (str) => str.replace(/[.*+?^$()|[\\]\\\\{}]/g, "\\\\$&");
@@ -36,13 +42,18 @@ const BROWSER_LOCATOR_FN = `(async function ({ rawWord, dpr }) {
     str.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "");
 
   const trimmed = rawWord.trim();
-  const withoutElision = trimmed.replace(/^(l|d|qu|n|s|c|j)['’]/i, "").trim();
+  const isMultiWord = trimmed.split(/\\s+/).length >= 2;
+  const withoutElision = trimmed
+    .replace(/^(j['’]te|j['’]me|t['’]es|m['’]en|l|d|qu|n|s|c|j|t|m)['’]?\\s*/i, "")
+    .trim();
 
   const strategies = [
-    { pattern: buildFlexiblePattern(trimmed), accentFold: false, bonus: 30 }
+    { pattern: buildFlexiblePattern(trimmed), accentFold: false, bonus: 35 }
   ];
 
+  // Only drop leading elision on single words (never silently drop the first word of a multi-word phrase!)
   if (
+    !isMultiWord &&
     withoutElision &&
     withoutElision.toLowerCase() !== trimmed.toLowerCase() &&
     withoutElision.length >= 3
@@ -67,6 +78,7 @@ const BROWSER_LOCATOR_FN = `(async function ({ rawWord, dpr }) {
     let cur = node.parentElement;
     while (cur && cur !== document.body) {
       if (SKIP_TAGS.has(cur.tagName)) return true;
+      if (cur.getAttribute("aria-hidden") === "true" || cur.hidden) return true;
       const role = cur.getAttribute("role");
       if (
         role === "navigation" ||
@@ -81,7 +93,7 @@ const BROWSER_LOCATOR_FN = `(async function ({ rawWord, dpr }) {
       }
       const cls = typeof cur.className === "string" ? cur.className : "";
       if (
-        /\\b(hatnote|homonymie|bandeau-article|bandeau-niveau-information|ambox|infobox|navbox|toc|mw-editsection|reference|breadcrumbs?)\\b/i.test(
+        /\\b(hatnote|homonymie|bandeau-article|bandeau-niveau-information|ambox|infobox|navbox|toc|mw-editsection|reference|breadcrumbs?|sr-only|visually-hidden|screen-reader|carousel|slider|swiper|gallery|slideshow|lightbox)\\b/i.test(
           cls
         )
       ) {
@@ -92,17 +104,80 @@ const BROWSER_LOCATOR_FN = `(async function ({ rawWord, dpr }) {
     return false;
   };
 
-  const isElementVisible = (el) => {
-    const style = window.getComputedStyle(el);
-    if (
-      style.display === "none" ||
-      style.visibility === "hidden" ||
-      parseFloat(style.opacity || "1") < 0.25
-    ) {
-      return false;
+  // Thorough visibility check walking ancestors (catches sr-only, clipped carousels, opacity:0 containers)
+  const isElementAndRectVisible = (el, targetRect) => {
+    let cur = el;
+    while (cur && cur !== document.documentElement) {
+      const style = window.getComputedStyle(cur);
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        style.visibility === "collapse" ||
+        parseFloat(style.opacity || "1") < 0.45
+      ) {
+        return false;
+      }
+      // Screen-reader / visually-hidden clipping tricks
+      if (
+        style.clip === "rect(0px, 0px, 0px, 0px)" ||
+        style.clip === "rect(1px, 1px, 1px, 1px)" ||
+        (style.clipPath && style.clipPath.includes("inset(50%"))
+      ) {
+        return false;
+      }
+      const ov = style.overflow + " " + style.overflowX + " " + style.overflowY;
+      if (/hidden|clip/.test(ov)) {
+        const cr = cur.getBoundingClientRect();
+        if (cr.width <= 4 || cr.height <= 4) return false;
+        if (targetRect) {
+          // Ensure target text rect is genuinely inside its overflow-hidden container
+          if (
+            targetRect.right <= cr.left + 2 ||
+            targetRect.left >= cr.right - 2 ||
+            targetRect.bottom <= cr.top + 2 ||
+            targetRect.top >= cr.bottom - 2
+          ) {
+            return false;
+          }
+        }
+      }
+      cur = cur.parentElement;
     }
     const rect = el.getBoundingClientRect();
-    return rect.width >= 2 && rect.height >= 2;
+    return rect.width >= 4 && rect.height >= 4;
+  };
+
+  // Filter out 1-2px browser rounding slivers from getClientRects() and check single-line integrity
+  const getVisualLineRects = (range) => {
+    const raw = Array.from(range.getClientRects()).filter(
+      (r) => r.width >= 4 && r.height >= 6
+    );
+    if (raw.length <= 1) return raw;
+    // Group rects on the same visual line (within 40% of line height)
+    const lines = [];
+    for (const r of raw) {
+      const existing = lines.find(
+        (l) => Math.abs(l.top - r.top) <= Math.max(4, r.height * 0.45)
+      );
+      if (existing) {
+        existing.left = Math.min(existing.left, r.left);
+        existing.right = Math.max(existing.right, r.right);
+        existing.top = Math.min(existing.top, r.top);
+        existing.bottom = Math.max(existing.bottom, r.bottom);
+        existing.width = existing.right - existing.left;
+        existing.height = existing.bottom - existing.top;
+      } else {
+        lines.push({
+          left: r.left,
+          right: r.right,
+          top: r.top,
+          bottom: r.bottom,
+          width: r.width,
+          height: r.height
+        });
+      }
+    }
+    return lines;
   };
 
   const computeEditorialScore = (el, rect, strategyBonus) => {
@@ -160,7 +235,7 @@ const BROWSER_LOCATOR_FN = `(async function ({ rawWord, dpr }) {
     }
 
     const parent = textNode.parentElement;
-    if (!parent || hasSkippedAncestor(textNode) || !isElementVisible(parent)) {
+    if (!parent || hasSkippedAncestor(textNode)) {
       textNode = walker.nextNode();
       continue;
     }
@@ -181,19 +256,14 @@ const BROWSER_LOCATOR_FN = `(async function ({ rawWord, dpr }) {
         range.setStart(textNode, start);
         range.setEnd(textNode, end);
 
-        const rects = Array.from(range.getClientRects()).filter(
-          (r) => r.width > 1 && r.height > 1
-        );
-        if (rects.length === 0) continue;
+        const lineRects = getVisualLineRects(range);
+        // CRITICAL: Never accept a phrase split across 2 lines (would highlight only half the phrase!)
+        if (lineRects.length !== 1) continue;
 
-        const primaryRect =
-          rects.length === 1
-            ? rects[0]
-            : rects.reduce((best, r) => (r.width > best.width ? r : best), rects[0]);
+        const primaryRect = lineRects[0];
+        if (!isElementAndRectVisible(parent, primaryRect)) continue;
 
-        const multiLinePenalty = rects.length > 1 ? -35 : 0;
-        const score =
-          computeEditorialScore(parent, primaryRect, strat.bonus) + multiLinePenalty;
+        const score = computeEditorialScore(parent, primaryRect, strat.bonus);
 
         candidates.push({
           node: textNode,
@@ -216,130 +286,143 @@ const BROWSER_LOCATOR_FN = `(async function ({ rawWord, dpr }) {
   }
 
   candidates.sort((a, b) => b.score - a.score);
-  const best = candidates[0];
 
-  const range = document.createRange();
-  range.setStart(best.node, best.start);
-  range.setEnd(best.node, best.end);
-
-  const getBestRect = () => {
-    const rects = Array.from(range.getClientRects()).filter(
-      (r) => r.width > 1 && r.height > 1
-    );
-    if (rects.length === 0) {
-      const fallback = range.getBoundingClientRect();
-      return fallback.width > 1 && fallback.height > 1 ? fallback : null;
+  const isPointClearForTarget = (px, py, targetParent) => {
+    const stack = document.elementsFromPoint(px, py);
+    for (const topEl of stack) {
+      if (
+        topEl === targetParent ||
+        topEl.contains(targetParent) ||
+        targetParent.contains(topEl)
+      ) {
+        return true;
+      }
+      const style = window.getComputedStyle(topEl);
+      if (
+        style.pointerEvents === "none" &&
+        parseFloat(style.opacity || "1") < 0.2
+      ) {
+        continue;
+      }
+      // Hide lingering fixed/sticky overlays blocking the text
+      if (
+        style.position === "fixed" ||
+        style.position === "sticky" ||
+        parseInt(style.zIndex || "0", 10) >= 20
+      ) {
+        topEl.style.setProperty("display", "none", "important");
+        continue;
+      }
+      // A normal page element (e.g. carousel <img>, card cover, sibling box) is covering the text!
+      return false;
     }
-    return rects.reduce(
-      (widest, r) => (r.width > widest.width ? r : widest),
-      rects[0]
-    );
+    return false;
   };
 
-  const initialRect = getBestRect();
-  if (!initialRect) return null;
+  // Try top 5 scored candidates in case the first one is covered by an image/carousel
+  const maxCheck = Math.min(candidates.length, 5);
+  for (let cIdx = 0; cIdx < maxCheck; cIdx++) {
+    const cand = candidates[cIdx];
+    const targetParent = cand.node.parentElement;
+    if (!targetParent) continue;
 
-  const targetScrollY = Math.max(
-    0,
-    Math.round(
-      initialRect.top + window.scrollY - window.innerHeight / 2 + initialRect.height / 2
-    )
-  );
-  window.scrollTo({ top: targetScrollY, left: 0, behavior: "instant" });
+    const range = document.createRange();
+    range.setStart(cand.node, cand.start);
+    range.setEnd(cand.node, cand.end);
 
-  await new Promise((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(resolve))
-  );
+    const initialLines = getVisualLineRects(range);
+    if (initialLines.length !== 1) continue;
+    const initialRect = initialLines[0];
 
-  let finalRect = getBestRect();
-  if (!finalRect) return null;
+    const targetScrollY = Math.max(
+      0,
+      Math.round(
+        initialRect.top + window.scrollY - window.innerHeight / 2 + initialRect.height / 2
+      )
+    );
+    window.scrollTo({ top: targetScrollY, left: 0, behavior: "instant" });
 
-  const centerX = Math.max(
-    0,
-    Math.min(window.innerWidth - 1, finalRect.left + finalRect.width / 2)
-  );
-  const centerY = Math.max(
-    0,
-    Math.min(window.innerHeight - 1, finalRect.top + finalRect.height / 2)
-  );
-  const stack = document.elementsFromPoint(centerX, centerY);
-  const targetParent = best.node.parentElement;
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))
+    );
 
-  for (const topEl of stack) {
-    if (!targetParent) break;
+    const finalLines = getVisualLineRects(range);
+    if (finalLines.length !== 1) continue;
+    const finalRect = finalLines[0];
+
     if (
-      topEl === targetParent ||
-      topEl.contains(targetParent) ||
-      targetParent.contains(topEl)
+      finalRect.left < 8 ||
+      finalRect.top < 8 ||
+      finalRect.right > window.innerWidth - 8 ||
+      finalRect.bottom > window.innerHeight - 8
     ) {
-      break;
+      continue;
     }
-    const style = window.getComputedStyle(topEl);
-    if (
-      style.position === "fixed" ||
-      style.position === "sticky" ||
-      parseInt(style.zIndex || "0", 10) >= 10
-    ) {
-      topEl.style.setProperty("display", "none", "important");
+
+    if (!isElementAndRectVisible(targetParent, finalRect)) continue;
+
+    // Verify 3 horizontal probe points across the word are genuinely uncovered (no photo/carousel on top!)
+    const midY = Math.max(1, Math.min(window.innerHeight - 2, finalRect.top + finalRect.height / 2));
+    const leftX = Math.max(1, Math.min(window.innerWidth - 2, finalRect.left + Math.min(6, finalRect.width * 0.2)));
+    const centerX = Math.max(1, Math.min(window.innerWidth - 2, finalRect.left + finalRect.width / 2));
+    const rightX = Math.max(1, Math.min(window.innerWidth - 2, finalRect.right - Math.min(6, finalRect.width * 0.2)));
+
+    // First pass hides fixed/sticky obstructions, second pass confirms the text is truly exposed
+    isPointClearForTarget(centerX, midY, targetParent);
+    const exposed =
+      isPointClearForTarget(leftX, midY, targetParent) &&
+      isPointClearForTarget(centerX, midY, targetParent) &&
+      isPointClearForTarget(rightX, midY, targetParent);
+
+    if (!exposed) {
+      continue;
     }
+
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+
+    const container =
+      targetParent.closest("p, h1, h2, h3, li, blockquote") || targetParent;
+    const fullContext = ((container && container.textContent) || cand.node.nodeValue || "")
+      .replace(/\\s+/g, " ")
+      .trim();
+    const contextSnippet =
+      fullContext.length > 220 ? fullContext.slice(0, 217) + "…" : fullContext;
+
+    const x = Math.round(finalRect.left * 100) / 100;
+    const y = Math.round(finalRect.top * 100) / 100;
+    const width = Math.round(finalRect.width * 100) / 100;
+    const height = Math.round(finalRect.height * 100) / 100;
+
+    return {
+      bbox: {
+        x,
+        y,
+        width,
+        height,
+        imageWidth: vw,
+        imageHeight: vh,
+        deviceScaleFactor: dpr,
+        nx: Number((x / vw).toFixed(6)),
+        ny: Number((y / vh).toFixed(6)),
+        nWidth: Number((width / vw).toFixed(6)),
+        nHeight: Number((height / vh).toFixed(6))
+      },
+      matchedText: cand.matchedText,
+      contextSnippet,
+      pageTitle: (document.title || "").trim(),
+      score: cand.score
+    };
   }
 
-  finalRect = getBestRect();
-  if (!finalRect) return null;
-
-  if (
-    finalRect.left < 0 ||
-    finalRect.top < 0 ||
-    finalRect.right > window.innerWidth ||
-    finalRect.bottom > window.innerHeight
-  ) {
-    return null;
-  }
-
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-
-  const container =
-    (best.node.parentElement &&
-      best.node.parentElement.closest("p, h1, h2, h3, li, blockquote")) ||
-    best.node.parentElement;
-  const fullContext = ((container && container.textContent) || best.node.nodeValue || "")
-    .replace(/\\s+/g, " ")
-    .trim();
-  const contextSnippet =
-    fullContext.length > 220 ? fullContext.slice(0, 217) + "…" : fullContext;
-
-  const x = Math.round(finalRect.left * 100) / 100;
-  const y = Math.round(finalRect.top * 100) / 100;
-  const width = Math.round(finalRect.width * 100) / 100;
-  const height = Math.round(finalRect.height * 100) / 100;
-
-  return {
-    bbox: {
-      x,
-      y,
-      width,
-      height,
-      imageWidth: vw,
-      imageHeight: vh,
-      deviceScaleFactor: dpr,
-      nx: Number((x / vw).toFixed(6)),
-      ny: Number((y / vh).toFixed(6)),
-      nWidth: Number((width / vw).toFixed(6)),
-      nHeight: Number((height / vh).toFixed(6))
-    },
-    matchedText: best.matchedText,
-    contextSnippet,
-    pageTitle: (document.title || "").trim(),
-    score: best.score
-  };
+  return null;
 })`;
 
 /**
  * Finds the best editorial occurrence of `targetWord` inside the live DOM
- * using TreeWalker + Range.getBoundingClientRect(), scrolls it smoothly to
- * the exact center of the HD viewport, clears any fixed overlays covering it,
- * and returns pixel-accurate coordinates for Remotion match-cut framing.
+ * using TreeWalker + Range.getBoundingClientRect(), ensures it sits on a single
+ * visual line and is genuinely uncovered by images/carousels/modals, scrolls it
+ * to the center of the viewport, and returns pixel-accurate coordinates.
  */
 export async function locateAndCenterWord(
   page: Page,
@@ -347,8 +430,6 @@ export async function locateAndCenterWord(
   deviceScaleFactor = 2
 ): Promise<LocatedWordResult | null> {
   const payload = JSON.stringify({ rawWord: targetWord, dpr: deviceScaleFactor });
-  const result = await page.evaluate(
-    `${BROWSER_LOCATOR_FN}(${payload})`
-  );
+  const result = await page.evaluate(`${BROWSER_LOCATOR_FN}(${payload})`);
   return (result as LocatedWordResult | null) ?? null;
 }

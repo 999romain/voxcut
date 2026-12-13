@@ -9,7 +9,11 @@ import {
   useCurrentFrame,
   useVideoConfig,
 } from "remotion";
-import type { ProjectSettings, WordCapture } from "@/types/project";
+import type {
+  AnimationStyle,
+  ProjectSettings,
+  WordCapture,
+} from "@/types/project";
 
 export interface WordHighlightSequenceProps {
   capture: WordCapture;
@@ -20,8 +24,65 @@ export interface WordHighlightSequenceProps {
   showCrosshair?: boolean;
   /** Frame offset inside this sequence when the Stabilo highlight begins */
   highlightDelayFrames?: number;
+  /** Optional custom sweep duration in frames matched to the actual spoken phrase duration */
+  highlightSweepFrames?: number;
   /** Optional smooth fade-out at the end of the shot when followed by an instrumental silence */
   fadeOutFrames?: number;
+}
+
+type ShotChoreography =
+  | "push-in"
+  | "pull-back"
+  | "pan-glide"
+  | "snap-tilt"
+  | "depth-sweep"
+  | "stop-motion";
+
+type HighlightStyle = "chisel-sweep" | "double-pass" | "ink-stamp";
+
+const VARIED_SEQUENCE: ShotChoreography[] = [
+  "push-in",
+  "pull-back",
+  "pan-glide",
+  "snap-tilt",
+  "depth-sweep",
+  "stop-motion",
+];
+
+const SMOOTH_SEQUENCE: ShotChoreography[] = [
+  "push-in",
+  "pull-back",
+  "pan-glide",
+  "depth-sweep",
+];
+
+function pickChoreography(
+  style: AnimationStyle | undefined,
+  clipIndex: number
+): { motion: ShotChoreography; highlight: HighlightStyle } {
+  const mode = style ?? "varied";
+
+  let motion: ShotChoreography;
+  if (mode === "classic") {
+    motion = "push-in";
+  } else if (mode === "stop-motion") {
+    motion = "stop-motion";
+  } else if (mode === "smooth") {
+    motion = SMOOTH_SEQUENCE[clipIndex % SMOOTH_SEQUENCE.length];
+  } else {
+    motion = VARIED_SEQUENCE[clipIndex % VARIED_SEQUENCE.length];
+  }
+
+  let highlight: HighlightStyle = "chisel-sweep";
+  if (mode !== "classic") {
+    if (motion === "pull-back" || motion === "depth-sweep") {
+      highlight = "double-pass";
+    } else if (motion === "snap-tilt") {
+      highlight = "ink-stamp";
+    }
+  }
+
+  return { motion, highlight };
 }
 
 function resolveAssetUrl(url: string, assetBaseUrl?: string): string {
@@ -39,9 +100,9 @@ function resolveAssetUrl(url: string, assetBaseUrl?: string): string {
  * Renders a single press-article match-cut shot at full native HiDPI sharpness:
  * - Bakes `baseScale` directly into CSS layout dimensions so Chromium rasterizes
  *   the high-DPI screenshot and SVG highlighter at native final pixel density
- *   (avoiding GPU bilinear upscaling blur from large CSS `transform: scale(...)`)
- * - Locks the word's exact DOM center to the video focal point across every cut
- * - Animates a chisel-tip Stabilo SVG stroke + Ken Burns & subtle 3D parallax
+ * - Rotates across 6 distinct documentary camera choreographies & 3 organic
+ *   highlighter styles so consecutive cuts never feel repetitive
+ * - Keeps the highlighted word mathematically locked to the match-cut focal zone
  */
 export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
   capture,
@@ -51,6 +112,7 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
   assetBaseUrl,
   showCrosshair = false,
   highlightDelayFrames = 2,
+  highlightSweepFrames,
   fadeOutFrames = 0,
 }) => {
   const frame = useCurrentFrame();
@@ -100,75 +162,236 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
   );
   const baseScale = autoBaseScale * (framing.zoom || 1);
 
-  // Bake `baseScale` directly into CSS layout dimensions so Chromium samples the
-  // full 2x/3x retina pixels natively instead of upscaling a 1x compositor bitmap!
+  // Bake `baseScale` directly into CSS layout dimensions so Chromium samples full 3x retina pixels
   const layoutW = imgW * baseScale;
   const layoutH = imgH * baseScale;
   const layoutCenterX = wordCenterX * baseScale;
   const layoutCenterY = wordCenterY * baseScale;
 
-  // Camera dynamics scaled by settings.cameraIntensity (0..1)
+  // Pick varied choreography so consecutive cuts feel fresh and handcrafted
+  const { motion, highlight } = pickChoreography(
+    settings.animationStyle,
+    clipIndex
+  );
   const intensity = Math.max(0, Math.min(1, settings.cameraIntensity));
   const direction = clipIndex % 2 === 0 ? 1 : -1;
+  const safeDur = Math.max(1, durationInFrames);
+
+  // For tactile stop-motion choreography, quantize camera timing to 15fps steps (every 4 frames at 60fps)
+  const motionFrame =
+    motion === "stop-motion" ? Math.floor(frame / 4) * 4 : frame;
 
   const entrySpring = spring({
     fps,
-    frame,
-    config: {
-      damping: 20,
-      stiffness: 150,
-      mass: 0.65,
-    },
+    frame: motionFrame,
+    config:
+      motion === "snap-tilt"
+        ? { damping: 14, stiffness: 195, mass: 0.6 }
+        : { damping: 20, stiffness: 150, mass: 0.65 },
   });
 
-  // Only the subtle Ken Burns delta (~0.95 -> ~1.07) lives inside CSS transform
-  const kenBurns = interpolate(
-    frame,
-    [0, Math.max(1, durationInFrames)],
-    [1 - 0.035 * intensity, 1 + 0.095 * intensity],
-    {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-      easing: Easing.out(Easing.quad),
+  let deltaScale = 1;
+  let translateX = 0;
+  let translateY = 0;
+  let rotateX = 0;
+  let rotateY = 0;
+  let rotateZ = 0;
+
+  switch (motion) {
+    case "push-in": {
+      const kb = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [1 - 0.04 * intensity, 1 + 0.09 * intensity],
+        {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+          easing: Easing.out(Easing.quad),
+        }
+      );
+      const pop = interpolate(entrySpring, [0, 1], [1 - 0.045 * intensity, 1]);
+      deltaScale = kb * pop;
+      rotateZ = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [direction * -0.55 * intensity, direction * 0.85 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      rotateY = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [direction * 2.5 * intensity, direction * -2.1 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      rotateX = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [1.5 * intensity, -1.1 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      break;
     }
-  );
 
-  const impactScale = interpolate(
-    entrySpring,
-    [0, 1],
-    [1 - 0.05 * intensity, 1]
-  );
-  const deltaScale = kenBurns * impactScale;
+    case "pull-back": {
+      // Starts tight on the highlighted phrase and reveals surrounding press context
+      deltaScale = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [1 + 0.12 * intensity, 1 - 0.025 * intensity],
+        {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+          easing: Easing.out(Easing.cubic),
+        }
+      );
+      rotateZ = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [direction * 1.15 * intensity, direction * -0.45 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      rotateY = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [direction * -2.6 * intensity, direction * 1.7 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      rotateX = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [-1.1 * intensity, 0.9 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      break;
+    }
 
-  // Subtle 3D tilt / perspective parallax anchored directly on the highlighted word
-  const rotateZ = interpolate(
-    frame,
-    [0, Math.max(1, durationInFrames)],
-    [direction * -0.55 * intensity, direction * 0.85 * intensity],
-    { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
-  );
+    case "pan-glide": {
+      // Smooth rostrum camera lateral tracking across the line of newsprint
+      deltaScale = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [1 + 0.01 * intensity, 1 + 0.065 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      translateX = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [direction * 26 * intensity, direction * -18 * intensity],
+        {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+          easing: Easing.out(Easing.cubic),
+        }
+      );
+      rotateY = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [direction * 1.9 * intensity, direction * -1.4 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      rotateZ = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [direction * -0.4 * intensity, direction * 0.35 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      break;
+    }
 
-  const rotateY = interpolate(
-    frame,
-    [0, Math.max(1, durationInFrames)],
-    [direction * 2.4 * intensity, direction * -2.2 * intensity],
-    { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
-  );
+    case "snap-tilt": {
+      // Kinetic spring impact with expressive Dutch-tilt settle
+      const springZoom = interpolate(
+        entrySpring,
+        [0, 1],
+        [1 - 0.1 * intensity, 1 + 0.03 * intensity]
+      );
+      const drift = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [1, 1 + 0.045 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      deltaScale = springZoom * drift;
+      rotateZ = interpolate(
+        entrySpring,
+        [0, 1],
+        [direction * -2.1 * intensity, direction * 0.45 * intensity]
+      );
+      rotateY = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [direction * 1.4 * intensity, direction * -1.8 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      break;
+    }
 
-  const rotateX = interpolate(
-    frame,
-    [0, Math.max(1, durationInFrames)],
-    [1.6 * intensity, -1.2 * intensity],
-    { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
-  );
+    case "depth-sweep": {
+      // Subtle 3D vertical crane tilt pivoting directly through the highlighted word
+      deltaScale = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [1 - 0.02 * intensity, 1 + 0.075 * intensity],
+        {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+          easing: Easing.out(Easing.quad),
+        }
+      );
+      translateY = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [20 * intensity, -14 * intensity],
+        {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+          easing: Easing.out(Easing.cubic),
+        }
+      );
+      rotateX = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [3.6 * intensity, -1.6 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      rotateZ = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [direction * -0.45 * intensity, direction * 0.45 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      break;
+    }
 
-  // Smooth Stabilo highlighter sweep using natural cubic-bezier acceleration
+    case "stop-motion": {
+      // Archival 15fps stepped collage cadence (tactile Vox/Arte magazine feel)
+      const stepIdx = Math.floor(frame / 4);
+      const microWobble = ((stepIdx % 3) - 1) * 0.42 * intensity;
+      deltaScale = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [1 - 0.035 * intensity, 1 + 0.075 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      rotateZ = direction * 0.55 * intensity + microWobble;
+      rotateY = interpolate(
+        motionFrame,
+        [0, safeDur],
+        [direction * 1.8 * intensity, direction * -1.4 * intensity],
+        { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+      );
+      translateY = ((stepIdx % 2 === 0 ? -1 : 1) * 2.5) * intensity;
+      break;
+    }
+  }
+
+  // Smooth Stabilo highlighter sweep matched to spoken phrase duration
   const highlightStartFrame = Math.max(0, highlightDelayFrames);
   const availableFrames = Math.max(8, durationInFrames - highlightStartFrame);
-  const highlightDuration = Math.min(
-    Math.max(8, Math.round(availableFrames * 0.42)),
-    18
-  );
+  const highlightDuration = highlightSweepFrames
+    ? Math.max(8, Math.min(availableFrames, highlightSweepFrames))
+    : Math.min(Math.max(8, Math.round(availableFrames * 0.42)), 18);
+
   const highlightProgress = interpolate(
     frame,
     [highlightStartFrame, highlightStartFrame + highlightDuration],
@@ -180,10 +403,39 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
     }
   );
 
-  const cutFlashOpacity = interpolate(frame, [0, 3], [0.14, 0], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  // Secondary underline / second pass for "double-pass" highlighter style
+  const secondPassProgress = interpolate(
+    frame,
+    [
+      highlightStartFrame + 4,
+      highlightStartFrame + 4 + Math.max(8, Math.round(highlightDuration * 0.85)),
+    ],
+    [0, 1],
+    {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+      easing: Easing.bezier(0.16, 1, 0.3, 1),
+    }
+  );
+
+  // Spring pop for "ink-stamp" highlighter style
+  const stampSpring =
+    highlight === "ink-stamp"
+      ? spring({
+          fps,
+          frame: Math.max(0, frame - highlightStartFrame),
+          config: { damping: 13, stiffness: 220, mass: 0.5 },
+        })
+      : 1;
+
+  // Tactile paper flash only on punchy cuts (push-in / snap-tilt) for natural variety
+  const cutFlashOpacity =
+    motion === "push-in" || motion === "snap-tilt"
+      ? interpolate(frame, [0, 3], [0.13, 0], {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        })
+      : 0;
 
   // Smooth fade-out into dark archival grain when followed by a real vocal silence / outro
   const sequenceOpacity =
@@ -208,7 +460,7 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
   const hlW = (bbox.width + padX * 2) * baseScale;
   const hlH = (bbox.height + padY * 2) * baseScale;
 
-  const markerSkew = clipIndex % 2 === 0 ? -0.7 : 0.6;
+  const markerSkew = clipIndex % 2 === 0 ? -0.7 : 0.65;
 
   const markerSfxUrl = resolveAssetUrl("/sfx/marker-stroke.wav", assetBaseUrl);
   const shutterSfxUrl = resolveAssetUrl("/sfx/shutter-click.wav", assetBaseUrl);
@@ -247,7 +499,7 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
             left: focalX - layoutCenterX,
             top: focalY - layoutCenterY,
             transformOrigin: `${layoutCenterX}px ${layoutCenterY}px`,
-            transform: `scale(${deltaScale}) rotateX(${rotateX}deg) rotateY(${rotateY}deg) rotateZ(${rotateZ}deg)`,
+            transform: `translate3d(${translateX}px, ${translateY}px, 0) scale(${deltaScale}) rotateX(${rotateX}deg) rotateY(${rotateY}deg) rotateZ(${rotateZ}deg)`,
           }}
         >
           {/* Ultra-Sharp HiDPI Captured Article Screenshot */}
@@ -272,7 +524,7 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
             }}
           />
 
-          {/* Organic Chisel-Tip Stabilo SVG Highlight Stroke */}
+          {/* Organic Stabilo SVG Highlight Stroke (3 varied styles) */}
           <div
             style={{
               position: "absolute",
@@ -280,11 +532,18 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
               top: hlY,
               width: hlW,
               height: hlH,
-              transform: `rotate(${markerSkew}deg)`,
-              transformOrigin: "left center",
+              transform:
+                highlight === "ink-stamp"
+                  ? `rotate(${markerSkew}deg) scale(${0.86 + 0.14 * stampSpring})`
+                  : `rotate(${markerSkew}deg)`,
+              transformOrigin:
+                highlight === "ink-stamp" ? "center center" : "left center",
               mixBlendMode: "multiply",
               pointerEvents: "none",
-              clipPath: `inset(-10px ${(1 - highlightProgress) * 100}% -10px -8px)`,
+              clipPath:
+                highlight === "ink-stamp"
+                  ? `inset(-10px ${(1 - Math.min(1, stampSpring)) * 100}% -10px -8px)`
+                  : `inset(-10px ${(1 - highlightProgress) * 100}% -10px -8px)`,
             }}
           >
             <svg
@@ -306,6 +565,34 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
               />
             </svg>
           </div>
+
+          {/* Crisp editorial underline accent for "double-pass" highlighter choreography */}
+          {highlight === "double-pass" && secondPassProgress > 0.01 && (
+            <div
+              style={{
+                position: "absolute",
+                left: hlX,
+                top: hlY + hlH - Math.max(3, hlH * 0.08),
+                width: hlW,
+                height: Math.max(4, hlH * 0.11),
+                transform: `rotate(${markerSkew * 0.6}deg)`,
+                transformOrigin: "left center",
+                mixBlendMode: "multiply",
+                pointerEvents: "none",
+                clipPath: `inset(0 ${(1 - secondPassProgress) * 100}% 0 0)`,
+              }}
+            >
+              <div
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  borderRadius: 999,
+                  backgroundColor: settings.highlighterColor,
+                  opacity: Math.min(0.95, settings.highlighterOpacity + 0.14),
+                }}
+              />
+            </div>
+          )}
         </div>
       </div>
 
@@ -318,7 +605,7 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
         }}
       />
 
-      {/* Tactile 2-frame paper cut flash */}
+      {/* Subtle 2-frame paper cut flash on impact cuts */}
       {cutFlashOpacity > 0.005 && (
         <AbsoluteFill
           style={{

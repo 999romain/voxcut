@@ -165,7 +165,7 @@ export async function POST(request: Request) {
         originalDurationSec,
         trimStartSec: 0,
         trimEndSec: Math.round(defaultEnd * 100) / 100,
-        highlightAnticipationMs: 75,
+        highlightAnticipationMs: 120,
         syncOffsetMs: 0,
         silenceMode: "fade",
         silenceThresholdSec: 0.45,

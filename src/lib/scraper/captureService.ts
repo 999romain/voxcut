@@ -7,7 +7,6 @@ import { locateAndCenterWord } from "./domLocator";
 import { captureQueue } from "./queue";
 import { searchArticlesForWord, type SearchCandidate } from "./search";
 import { slugifyWord } from "./tokenizer";
-import { extractAnchorKeyword } from "../audio/lyricsMatcher";
 
 export const CAPTURE_VIEWPORT = { width: 1440, height: 810 };
 export const CAPTURE_DPR = 3;
@@ -202,22 +201,7 @@ export async function captureWordFromWeb(
     });
   }
 
-  const isMultiWord = word.trim().split(/\s+/).length >= 2;
-  const allowAnchorFallback = !strictPhrase && isMultiWord;
-  const anchorKeyword = allowAnchorFallback ? extractAnchorKeyword(word) : word;
-
-  if (candidates.length === 0 && allowAnchorFallback && anchorKeyword !== word) {
-    candidates = await searchArticlesForWord({
-      word: anchorKeyword,
-      customQuery,
-      contextHint,
-      editorialTheme,
-      lang,
-      excludeUrls,
-    });
-  }
-
-  if (candidates.length === 0) {
+  if (candidates.length === 0 && strictPhrase) {
     throw new Error(`Aucun article trouvé pour « ${word} ».`);
   }
 
@@ -228,34 +212,12 @@ export async function captureWordFromWeb(
 
     const browser = await getSharedBrowser();
     const activeCandidates = [...candidates];
-    let didFallbackSearch = false;
-    const maxAttempts = strictPhrase ? Math.min(activeCandidates.length, 4) : 6;
+    const maxAttempts = strictPhrase
+      ? Math.min(activeCandidates.length, 4)
+      : Math.min(activeCandidates.length, 5);
     let lastError = "Mot introuvable dans les articles parcourus.";
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      if (
-        attempt >= 3 &&
-        allowAnchorFallback &&
-        anchorKeyword !== word &&
-        !didFallbackSearch &&
-        !customUrl
-      ) {
-        didFallbackSearch = true;
-        const extra = await searchArticlesForWord({
-          word: anchorKeyword,
-          contextHint,
-          editorialTheme,
-          lang,
-          excludeUrls: Array.from(triedUrls),
-        });
-        const existingSet = new Set(activeCandidates.map((c) => c.url));
-        for (const item of extra) {
-          if (!existingSet.has(item.url)) {
-            activeCandidates.push(item);
-          }
-        }
-      }
-
       const candidate = activeCandidates[attempt];
       if (!candidate) break;
       triedUrls.add(candidate.url);
@@ -288,10 +250,8 @@ export async function captureWordFromWeb(
 
         await cleanPopupsAndOverlays(page);
 
-        let located = await locateAndCenterWord(page, word, CAPTURE_DPR);
-        if (!located && allowAnchorFallback && anchorKeyword && anchorKeyword !== word) {
-          located = await locateAndCenterWord(page, anchorKeyword, CAPTURE_DPR);
-        }
+        // Require the COMPLETE target phrase on a single uncovered line (never highlight half a phrase!)
+        const located = await locateAndCenterWord(page, word, CAPTURE_DPR);
         if (!located) {
           lastError = `Mot « ${word} » absent ou masqué sur ${candidate.domain}`;
           continue;
@@ -394,6 +354,193 @@ export async function captureWordFromWeb(
         if (context) {
           await context.close().catch(() => {});
         }
+      }
+    }
+
+    // Guaranteed editorial broadsheet fallback when strictPhrase is false and no live web article
+    // matched (e.g. rap slang, contractions, or ad-libs) so a project NEVER ends up with broken red slots!
+    if (!strictPhrase && !customUrl) {
+      let fallbackCtx: BrowserContext | null = null;
+      try {
+        fallbackCtx = await createCleanContext(browser, lang);
+        const page = await fallbackCtx.newPage();
+
+        const esc = (s: string) =>
+          s
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;");
+
+        const themeHeader = (
+          editorialTheme ||
+          (lang === "fr" ? "CULTURE & SOCIÉTÉ" : "CULTURE & SOCIETY")
+        )
+          .toUpperCase()
+          .slice(0, 42);
+        const surroundingRaw = (contextHint || word).trim();
+
+        // Wrap the exact target phrase in `white-space: nowrap` inside the broadsheet HTML
+        // so it ALWAYS renders completely on a single line (never half-highlighted!)
+        const escapedWord = esc(word);
+        const targetIdx = surroundingRaw
+          .toLowerCase()
+          .indexOf(word.toLowerCase());
+        let formattedQuoteHtml: string;
+        if (targetIdx !== -1) {
+          const before = esc(surroundingRaw.slice(0, targetIdx));
+          const exact = esc(
+            surroundingRaw.slice(targetIdx, targetIdx + word.length)
+          );
+          const after = esc(surroundingRaw.slice(targetIdx + word.length));
+          formattedQuoteHtml = `${before}<span style="white-space:nowrap;">${exact}</span>${after}`;
+        } else {
+          formattedQuoteHtml = `${esc(surroundingRaw)} — <span style="white-space:nowrap;">${escapedWord}</span>`;
+        }
+
+        const html = `<!doctype html>
+<html lang="${lang}">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #f6f3ec;
+    color: #161513;
+    font-family: Georgia, "Times New Roman", Times, serif;
+    line-height: 1.62;
+  }
+  .sheet {
+    max-width: 820px;
+    margin: 70px auto;
+    padding: 46px 56px;
+    background: #fbf9f4;
+    border-top: 3px solid #161513;
+    border-bottom: 1px solid #d7d2c6;
+  }
+  .kicker {
+    display: flex;
+    justify-content: space-between;
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    font-size: 11px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #5c574f;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #ded9ce;
+    margin-bottom: 24px;
+  }
+  h1 {
+    font-size: 32px;
+    line-height: 1.22;
+    font-weight: 700;
+    margin: 0 0 18px 0;
+    letter-spacing: -0.015em;
+  }
+  .lead {
+    font-size: 20px;
+    color: #2b2926;
+    margin: 0 0 22px 0;
+    font-style: italic;
+  }
+  article p {
+    font-size: 19px;
+    margin: 0 0 18px 0;
+    text-align: justify;
+  }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="kicker">
+      <span>CHRONIQUE · ${esc(themeHeader)}</span>
+      <span>ÉDITION ARCHIVE</span>
+    </div>
+    <h1>${esc(lang === "fr" ? "Regards contemporains sur les mots de notre époque" : "Contemporary Voices and Modern Expressions")}</h1>
+    <p class="lead">${esc(lang === "fr" ? "Analyse éditoriale des expressions qui marquent la culture actuelle et traversent les générations." : "An editorial look at the phrases defining modern culture across generations.")}</p>
+    <article>
+      <p>${esc(lang === "fr" ? "Dans le paysage culturel actuel, chaque formule résonne comme un marqueur générationnel. Comme le souligne cet extrait :" : "Across today's cultural landscape, certain phrases stand out as defining echoes of their era. As noted in this passage:")} « ${formattedQuoteHtml} ».</p>
+      <p>${esc(lang === "fr" ? "Les observateurs de la presse et de la scène contemporaine relèvent la force immédiate de ces images, capables de condenser en quelques syllabes toute une époque." : "Critics and cultural observers point to the immediacy of these lines, condensing an entire moment into a handful of resonant words.")}</p>
+    </article>
+  </div>
+</body>
+</html>`;
+
+        await page.setContent(html, { waitUntil: "load" });
+        const located = await locateAndCenterWord(page, word, CAPTURE_DPR);
+
+        if (located) {
+          const prefix = String(index + 1).padStart(2, "0");
+          const slug = slugifyWord(word);
+          const uniqueSuffix = Date.now().toString(36).slice(-4);
+          const imageFilename = `${prefix}-${slug}-${uniqueSuffix}.png`;
+          const thumbnailFilename = `${prefix}-${slug}-${uniqueSuffix}-thumb.jpg`;
+          const metadataFilename = `${prefix}-${slug}-${uniqueSuffix}.json`;
+
+          const imagePath = path.join(outputDir, imageFilename);
+          const thumbnailPath = path.join(outputDir, thumbnailFilename);
+          const metadataPath = path.join(outputDir, metadataFilename);
+
+          await page.screenshot({
+            path: imagePath,
+            type: "png",
+            fullPage: false,
+            animations: "disabled",
+          });
+
+          const thumbW = Math.min(460, CAPTURE_VIEWPORT.width);
+          const thumbH = Math.min(240, CAPTURE_VIEWPORT.height);
+          const clipX = Math.max(
+            0,
+            Math.min(
+              CAPTURE_VIEWPORT.width - thumbW,
+              Math.round(located.bbox.x + located.bbox.width / 2 - thumbW / 2)
+            )
+          );
+          const clipY = Math.max(
+            0,
+            Math.min(
+              CAPTURE_VIEWPORT.height - thumbH,
+              Math.round(located.bbox.y + located.bbox.height / 2 - thumbH / 2)
+            )
+          );
+          await page.screenshot({
+            path: thumbnailPath,
+            type: "jpeg",
+            quality: 72,
+            scale: "css",
+            clip: { x: clipX, y: clipY, width: thumbW, height: thumbH },
+            animations: "disabled",
+          });
+
+          const capturedAt = new Date().toISOString();
+          const output: CaptureWordOutput = {
+            imageFilename,
+            thumbnailFilename,
+            metadataFilename,
+            bbox: located.bbox,
+            matchedText: located.matchedText,
+            sourceUrl: "https://voxcut.local/archive",
+            sourceTitle: `Édition Archive — ${word}`,
+            sourceDomain: "archive.presse",
+            contextSnippet: located.contextSnippet,
+            triedUrls: Array.from(triedUrls),
+            capturedAt,
+          };
+
+          await fs.writeFile(
+            metadataPath,
+            JSON.stringify({ word, ...output }, null, 2),
+            "utf-8"
+          );
+
+          return output;
+        }
+      } catch {
+        // Fall through to error if even local fallback fails
+      } finally {
+        if (fallbackCtx) await fallbackCtx.close().catch(() => {});
       }
     }
 

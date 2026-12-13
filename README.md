@@ -11,28 +11,29 @@
 - Réglage du rythme en **BPM** (`45–160 BPM`), du format (**`16:9` Paysage** `1920×1080` ou **`9:16` Vertical** `1080×1920` pour Reels/Shorts/TikTok), de la couleur du surligneur **Stabilo**, du grain papier 12 fps et des effets sonores (trait de marqueur + clic).
 
 ### 2. Mode Musique & Synchronisation Vocale (sans `.lrc`)
-- **Import & Audio Trimmer visuel (`wavesurfer.js`) :** import de fichiers locaux (`MP3`, `WAV`, `FLAC`, `M4A`, `OGG`) ou d'un lien audio direct, sélection précise de la plage (`début` / `fin`) sur l'onde sonore avec pré-écoute en boucle.
-- **Découpe FFmpeg + Transcription mot-à-mot hybride :**
+- **Import & Audio Trimmer visuel (`wavesurfer.js`) :** import de fichiers locaux (`MP3`, `WAV`, `FLAC`, `M4A`, `OGG`) ou d'un lien audio direct, sélection précise de la plage (`début` / `fin`) sur l'onde sonore avec pré-écoute en boucle et bouton **1 clic `✨ Créer la vidéo synchronisée`** (enchaînant automatiquement découpe, synchro, Mini IA et captures).
+- **Découpe FFmpeg + Synchronisation vocale DTW hybride :**
   - Découpe propre à partir de `0.0s` via les binaires `ffmpeg` / `ffprobe` embarqués par Remotion (aucune installation système requise).
-  - Transcription mot-à-mot en **local sur Apple Silicon Metal (`whisper.cpp`)** — gratuite et sans clé API — avec amorçage automatique par les paroles **LRCLIB** (depuis le nom du fichier) et détection/secours anti-hallucination sur les morceaux très produits ou autotunés.
+  - Transcription mot-à-mot en **local sur Apple Silicon Metal (`whisper.cpp`)** utilisant l'alignement acoustique **DTW (`t_dtw`)** avec avance d'attaque (`-90 ms`), amorçage automatique **LRCLIB**, détection d'hallucinations par recouvrement lexical et secours automatique sur les vrais timestamps `[mm:ss.xx]` LRCLIB (compensés `-120 ms` pour le temps de réaction).
   - Accélération cloud optionnelle via `GROQ_API_KEY` (`whisper-large-v3-turbo`) ou `OPENAI_API_KEY` (`whisper-1`).
-- **Mini IA de découpage éditorial :**
-  - Regroupe les mots bruts en séquences naturelles trouvables dans la presse, conserve les expressions idiomatiques (*« l'appât du gain »*, *« monde d'aujourd'hui »*), infère un **Thème presse** cohérent et génère les requêtes de recherche.
+- **Mini IA de découpage éditorial lisible :**
+  - Regroupe les mots en séquences naturelles de **2 à 4 mots (~1 s à 1,7 s/plan)** pour éviter tout clignotement illisible, conserve les expressions idiomatiques (*« l'appât du gain »*, *« monde d'aujourd'hui »*), infère un **Thème presse** cohérent et génère les requêtes de recherche.
   - Fonctionne en local sans clé (`local-ai`) ou via `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`.
-- **Gestion précise des vides & calage en direct :**
-  - Détection et affichage des **intros, pauses instrumentales et outros** dans la timeline.
-  - Respiration visuelle en **fondu noir texturé** (ou maintien du plan) pendant les silences, **décalage global (`±250ms`)** et **anticipation Stabilo (`-75ms`)** ajustables en temps réel dans le Player.
+- **Gestion précise des vides & barre de suivi en direct :**
+  - Bandeau de paroles synchronisé avec la tête de lecture directement sous le Player Remotion (le mot chanté s'allume en direct).
+  - Respiration visuelle en **fondu noir texturé** (ou maintien du plan) pendant les intros/pauses/outros, **décalage global (`±250ms`)** et **anticipation Stabilo (`-120ms`)** ajustables en temps réel.
 
-### 3. Scraping Presse HD & Auto-Split Playwright
+### 3. Scraping Presse HD 100 % Fiable & Auto-Split Playwright
 - Recherche multi-sources sans clé API (**Bing News RSS**, **DuckDuckGo HTML**, **Wikipédia** filtré + **Serper.dev** optionnel) guidée par le thème éditorial.
 - Suppression automatique des bannières cookies/CMP (*Didomi, OneTrust, Quantcast, Cookiebot, Axeptio*, iframes) et overlays fixes.
-- Repérage exact de l'occurrence dans le DOM éditorial via `TreeWalker` + `Range.getBoundingClientRect()`, centrage dans le viewport `1440×810` à **`deviceScaleFactor: 3`** (`4320×2430` PNG sans perte) + génération d'une mini-vignette JPEG (~20 Ko) pour le filmstrip.
-- **Auto-Split récursif :** si un groupe de plusieurs mots n'existe pas tel quel dans la presse, il est automatiquement redécoupé sur ses timestamps Whisper exacts en sous-plans capturables.
+- Repérage exact via `TreeWalker` + `Range.getBoundingClientRect()` : exige la **phrase complète sur une seule ligne**, vérifie la visibilité sur toute la chaîne d'ancêtres (exclut carrousels, `<figure>`, `sr-only`) et sonde 3 points via `elementsFromPoint()` pour garantir qu'aucune photo ne masque le texte.
+- Capture master `1440×810` à **`deviceScaleFactor: 3`** (`4320×2430` PNG sans perte) + mini-vignette JPEG (~20 Ko).
+- **Auto-Split intelligent & secours presse d'archive :** redécoupe uniquement les longues phrases introuvables (`≥ 4 mots` ou `≥ 1,55 s`) sur leurs timestamps exacts, et bascule en dernier recours sur une coupure de presse éditoriale locale (`archive.presse`) pour un taux de réussite de **100 %**.
 
 ### 4. Moteur Vidéo Programmatique Remotion (`60 fps`)
-- Verrouillage mathématique **Match-Cut** : chaque mot surligné reste aligné au pixel près au centre focal d'un plan à l'autre.
-- Surlignage SVG organique à bords biseautés (`mix-blend-mode: multiply`, `cubic-bezier(0.22, 1, 0.36, 1)`), zoom Ken Burns, léger tilt/parallaxe 3D et grain papier GPU 12 fps.
-- Prévisualisation temps réel via `@remotion/player`, ajustements de cadrage par plan (zoom, décalage X/Y, marges Stabilo, relance d'article ou URL personnalisée) et **export MP4 H.264 60 fps (`crf: 14`, `yuv420p`)** via `@remotion/renderer`.
+- Verrouillage mathématique **Match-Cut** : chaque mot/groupe surligné reste aligné au pixel près au centre focal d'un plan à l'autre.
+- **6 chorégraphies caméra variées** (`push-in`, `pull-back`, `pan-glide`, `snap-tilt`, `depth-sweep`, `stop-motion` 15 fps) + **3 styles de Stabilo organiques** (`chisel-sweep`, `double-pass`, `ink-stamp`) pour ne jamais répéter la même animation, avec sélecteur de style (`Variée / Cinéma doux / Stop-Motion / Classique`) et grain papier GPU 12 fps.
+- Prévisualisation temps réel via `@remotion/player`, presets rapides (**Docu / Dynamique / Épuré**), ajustements de cadrage par plan et **export MP4 H.264 60 fps (`crf: 14`, `yuv420p`)** via `@remotion/renderer`.
 
 ---
 

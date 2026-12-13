@@ -4,7 +4,8 @@ Read **[AGENTS.md](./AGENTS.md)** and **[docs/ARCHITECTURE.md](./docs/ARCHITECTU
 
 ## Quick Rules
 - Always verify changes with `npm run typecheck` (`tsc --noEmit`). Do **not** run `npm run build` while `npm run dev` is active (corrupts `.next`).
-- Keep browser-side Playwright scripts (`domLocator.ts`, `popupCleaner.ts`) as raw JS strings to prevent esbuild/tsx `__name` injection errors inside `page.evaluate()`.
+- Keep browser-side Playwright scripts (`domLocator.ts`, `popupCleaner.ts`) as raw JS strings to prevent esbuild/tsx `__name` injection errors inside `page.evaluate()`, and preserve strict single-line + 3-point `elementsFromPoint()` uncovered-text verification.
+- Keep `whisper.cpp` on DTW acoustic timestamps (`cap.timestampMs - 90ms`) with single-line `--prompt` and LRCLIB lexical-overlap rescue (`-120ms` reaction lead).
 - Keep `baseScale` baked into CSS `width`/`height` inside `src/remotion/WordHighlightSequence.tsx` (never scale a 1× compositor layer via `transform: scale(3)` — causes blurry MP4 text).
 - Keep `PaperGrainOverlay.tsx` GPU-based (`/textures/paper-grain.png`), never per-frame SVG `feTurbulence`.
 - Keep `MatchCutCompositionProps` as a TS `type` (not `interface`) and keep `remotion` + `@remotion/*` core packages version-locked.

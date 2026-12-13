@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AudioLines,
   CheckCircle2,
   Link2,
   Loader2,
@@ -10,6 +9,7 @@ import {
   Pause,
   Play,
   Scissors,
+  Sparkles,
   Upload,
 } from "lucide-react";
 import type WaveSurfer from "wavesurfer.js";
@@ -20,7 +20,7 @@ interface AudioTrimmerPanelProps {
   audio?: AudioTrackConfig;
   settings: ProjectSettings;
   onAudioUploaded: (projectId: string, project: unknown) => void;
-  onTranscribed: (project: unknown) => void;
+  onProjectUpdated: (project: unknown) => void;
 }
 
 function formatTimecode(sec: number): string {
@@ -35,7 +35,7 @@ export function AudioTrimmerPanel({
   audio,
   settings,
   onAudioUploaded,
-  onTranscribed,
+  onProjectUpdated,
 }: AudioTrimmerPanelProps) {
   const waveformContainerRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WaveSurfer | null>(null);
@@ -49,7 +49,7 @@ export function AudioTrimmerPanel({
   const [audioUrlInput, setAudioUrlInput] = useState("");
   const [showUrlInput, setShowUrlInput] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
-  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [busyStage, setBusyStage] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [trimStart, setTrimStart] = useState(audio?.trimStartSec ?? 0);
@@ -87,7 +87,7 @@ export function AudioTrimmerPanel({
         progressColor: settings.highlighterColor,
         cursorColor: "#ffffff",
         cursorWidth: 2,
-        height: 68,
+        height: 72,
         barWidth: 2,
         barGap: 2,
         barRadius: 2,
@@ -140,9 +140,7 @@ export function AudioTrimmerPanel({
     return () => {
       cancelled = true;
       regionRef.current = null;
-      if (instance) {
-        instance.destroy();
-      }
+      if (instance) instance.destroy();
       wsRef.current = null;
       setIsPlaying(false);
     };
@@ -240,39 +238,85 @@ export function AudioTrimmerPanel({
     }
   };
 
-  const handleTrimAndTranscribe = async () => {
-    if (!projectId || isTranscribing) return;
+  /**
+   * 1-Click Auto-Pilot:
+   *  1. FFmpeg trim + DTW Whisper/LRCLIB vocal sync
+   *  2. Mini IA editorial grouping & press theme
+   *  3. Automatic Playwright HD captures with Auto-Split & broadsheet guarantee
+   */
+  const runPipeline = async (autoPilot: boolean) => {
+    if (!projectId || busyStage) return;
     setLocalError(null);
-    setIsTranscribing(true);
     wsRef.current?.pause();
 
     try {
-      const res = await fetch(`/api/projects/${projectId}/audio/transcribe`, {
+      setBusyStage("1/3 · Découpe audio & synchro vocale…");
+      const transcribeRes = await fetch(
+        `/api/projects/${projectId}/audio/transcribe`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            trimStartSec: trimStart,
+            trimEndSec: trimEnd,
+            language,
+            highlightAnticipationMs: audio?.highlightAnticipationMs ?? 75,
+          }),
+        }
+      );
+      const transcribeData = (await transcribeRes.json()) as {
+        project?: { syncedWords?: unknown[] };
+        error?: string;
+      };
+      if (!transcribeRes.ok || !transcribeData.project) {
+        throw new Error(
+          transcribeData.error || "Impossible d'extraire les paroles de cet extrait."
+        );
+      }
+      onProjectUpdated(transcribeData.project);
+
+      if (!autoPilot) return;
+
+      // Step 2: Mini IA smart grouping
+      setBusyStage("2/3 · Découpage intelligent Mini IA…");
+      const planRes = await fetch(`/api/projects/${projectId}/audio/plan`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const planData = (await planRes.json()) as {
+        project?: { syncedWords?: unknown[] };
+        error?: string;
+      };
+      if (planRes.ok && planData.project) {
+        onProjectUpdated(planData.project);
+      }
+
+      // Step 3: Launch Playwright captures on all planned cuts
+      setBusyStage("3/3 · Recherche d'articles presse HD…");
+      const syncRes = await fetch(`/api/projects/${projectId}/audio/sync`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          trimStartSec: trimStart,
-          trimEndSec: trimEnd,
-          language,
-          highlightAnticipationMs: audio?.highlightAnticipationMs ?? 75,
+          captureNow: true,
         }),
       });
-      const data = (await res.json()) as {
+      const syncData = (await syncRes.json()) as {
         project?: unknown;
         error?: string;
       };
-      if (!res.ok || !data.project) {
+      if (!syncRes.ok || !syncData.project) {
         throw new Error(
-          data.error || "Échec de la découpe ou de la transcription Whisper."
+          syncData.error || "Erreur lors du lancement des captures presse."
         );
       }
-      onTranscribed(data.project);
+      onProjectUpdated(syncData.project);
     } catch (err) {
       setLocalError(
-        err instanceof Error ? err.message : "Erreur d'analyse audio."
+        err instanceof Error ? err.message : "Erreur lors de la génération."
       );
     } finally {
-      setIsTranscribing(false);
+      setBusyStage(null);
     }
   };
 
@@ -280,10 +324,9 @@ export function AudioTrimmerPanel({
 
   return (
     <div className="space-y-3">
-      {/* Step 1 Header */}
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-          1. Source &amp; découpe audio
+        <span className="text-xs font-semibold text-zinc-200">
+          Musique &amp; extrait
         </span>
         <button
           type="button"
@@ -291,12 +334,12 @@ export function AudioTrimmerPanel({
           className="inline-flex items-center gap-1 text-[11px] text-zinc-400 hover:text-zinc-200"
         >
           <Link2 className="h-3 w-3" />
-          {showUrlInput ? "Masquer URL" : "Lien direct"}
+          {showUrlInput ? "Fermer" : "Via lien URL"}
         </button>
       </div>
 
-      {/* Compact Upload Trigger */}
-      <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 bg-[#131317] px-3 py-3 text-center transition hover:border-white/30 hover:bg-[#17171c]">
+      {/* Dropzone */}
+      <label className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-white/15 bg-[#131317] px-3 py-3.5 text-center transition hover:border-white/30 hover:bg-[#17171c]">
         <input
           type="file"
           accept=".mp3,.wav,.flac,.m4a,.aac,.ogg,audio/*"
@@ -309,17 +352,21 @@ export function AudioTrimmerPanel({
           }}
         />
         {isUploading ? (
-          <>
+          <div className="flex items-center gap-2">
             <Loader2 className="h-4 w-4 animate-spin text-zinc-300" />
-            <span className="text-xs text-zinc-300">Import &amp; analyse…</span>
-          </>
+            <span className="text-xs text-zinc-300">Chargement de la piste…</span>
+          </div>
         ) : (
           <>
             <Upload className="h-4 w-4 text-zinc-400" />
-            <span className="text-xs font-medium text-zinc-200">
-              {audio?.sourceUrl ? "Changer de piste audio" : "Importer un fichier audio"}
+            <span className="text-xs font-medium text-zinc-100">
+              {audio?.sourceUrl
+                ? "Choisir un autre morceau"
+                : "Glissez ou importez un morceau"}
             </span>
-            <span className="text-[10px] text-zinc-500">MP3 / WAV / M4A</span>
+            <span className="text-[10px] text-zinc-500">
+              MP3, WAV, M4A, FLAC
+            </span>
           </>
         )}
       </label>
@@ -330,7 +377,7 @@ export function AudioTrimmerPanel({
             type="url"
             value={audioUrlInput}
             onChange={(e) => setAudioUrlInput(e.target.value)}
-            placeholder="https://…/piste.mp3"
+            placeholder="https://…/musique.mp3"
             className="flex-1 rounded-lg border border-white/10 bg-[#131317] px-2.5 py-1.5 text-xs text-zinc-100 placeholder-zinc-500 outline-none focus:border-white/25"
           />
           <button
@@ -339,7 +386,7 @@ export function AudioTrimmerPanel({
             onClick={handleUrlImport}
             className="rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.12] disabled:opacity-40"
           >
-            Charger
+            OK
           </button>
         </div>
       )}
@@ -356,8 +403,11 @@ export function AudioTrimmerPanel({
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
               <Music className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-              <span className="truncate text-xs font-medium text-zinc-200">
-                {audio.originalName || audio.sourceFilename}
+              <span className="truncate text-xs font-medium text-zinc-100">
+                {(audio.originalName || audio.sourceFilename).replace(
+                  /^SpotiDownloader\.com\s*-\s*/i,
+                  ""
+                )}
               </span>
             </div>
             <span className="shrink-0 font-mono text-[10px] text-zinc-500">
@@ -367,6 +417,9 @@ export function AudioTrimmerPanel({
 
           <div className="rounded-lg border border-white/[0.06] bg-black/50 p-2">
             <div ref={waveformContainerRef} className="w-full" />
+            <p className="mt-1.5 text-center text-[10px] text-zinc-500">
+              Déplacez la zone colorée pour choisir le passage (10–20s idéal)
+            </p>
           </div>
 
           <div className="flex items-center justify-between gap-2">
@@ -390,7 +443,9 @@ export function AudioTrimmerPanel({
 
             <span className="font-mono text-[11px] text-zinc-400">
               {formatTimecode(currentTime)} ·{" "}
-              <span className="text-zinc-200">{clipLen.toFixed(1)}s</span>
+              <span className="font-semibold text-zinc-100">
+                {clipLen.toFixed(1)}s
+              </span>
             </span>
 
             <select
@@ -398,16 +453,16 @@ export function AudioTrimmerPanel({
               onChange={(e) => setLanguage(e.target.value)}
               className="rounded-md border border-white/10 bg-zinc-950 px-2 py-1 text-[11px] text-zinc-300 outline-none"
             >
-              <option value="fr">FR</option>
-              <option value="en">EN</option>
+              <option value="fr">Français</option>
+              <option value="en">English</option>
               <option value="auto">Auto</option>
             </select>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
-              <span className="mb-1 block text-[10px] uppercase tracking-wider text-zinc-500">
-                Début (s)
+              <span className="mb-1 block text-[10px] text-zinc-500">
+                Début (sec)
               </span>
               <input
                 type="number"
@@ -422,8 +477,8 @@ export function AudioTrimmerPanel({
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-[10px] uppercase tracking-wider text-zinc-500">
-                Fin (s)
+              <span className="mb-1 block text-[10px] text-zinc-500">
+                Fin (sec)
               </span>
               <input
                 type="number"
@@ -442,40 +497,46 @@ export function AudioTrimmerPanel({
             </label>
           </div>
 
+          {/* Primary 1-Click Magic Auto-Pilot CTA */}
           <button
             type="button"
-            disabled={isTranscribing}
-            onClick={handleTrimAndTranscribe}
-            className="flex w-full items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-black shadow-lg transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={Boolean(busyStage)}
+            onClick={() => void runPipeline(true)}
+            className="flex w-full items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold text-black shadow-lg transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-60"
             style={{ backgroundColor: settings.highlighterColor }}
           >
-            {isTranscribing ? (
+            {busyStage ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />
-                FFmpeg + Transcription Whisper…
+                {busyStage}
               </>
             ) : (
               <>
-                <Scissors className="h-3.5 w-3.5" />
-                Découper &amp; Transcrire ({clipLen.toFixed(1)}s)
+                <Sparkles className="h-4 w-4" />
+                Créer la vidéo synchronisée ({clipLen.toFixed(1)}s)
               </>
             )}
           </button>
 
-          {audio.trimmedDurationSec && (
-            <div className="flex items-center justify-between rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-1.5 text-[10px] text-emerald-300">
-              <span className="inline-flex items-center gap-1">
+          {/* Secondary Pro Option: Transcribe only without launching captures */}
+          <div className="flex items-center justify-between pt-0.5">
+            <button
+              type="button"
+              disabled={Boolean(busyStage)}
+              onClick={() => void runPipeline(false)}
+              className="inline-flex items-center gap-1 text-[11px] text-zinc-400 transition hover:text-zinc-200 disabled:opacity-40"
+            >
+              <Scissors className="h-3 w-3" />
+              Transcrire d&apos;abord (mode manuel)
+            </button>
+
+            {audio.trimmedDurationSec && (
+              <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400">
                 <CheckCircle2 className="h-3 w-3" />
-                Extrait prêt ({audio.trimmedDurationSec.toFixed(1)}s)
+                Prêt
               </span>
-              {audio.transcriptionProvider && (
-                <span className="inline-flex items-center gap-1 font-mono text-emerald-400/80">
-                  <AudioLines className="h-3 w-3" />
-                  {audio.transcriptionProvider}
-                </span>
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
     </div>

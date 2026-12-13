@@ -406,40 +406,41 @@ function runLocalMiniAiPlanner(
       continue;
     }
 
-    // 2. Otherwise build a crisp 1-to-3 word capturable chunk (~0.5s - 1.1s)
+    // 2. Otherwise build a comfortable, readable 2-to-4 word chunk (~0.90s - 1.65s)
+    // to avoid frantic rapid transitions while respecting natural vocal pauses
     const bucket: SyncedWordItem[] = [corrected[i]];
     i += 1;
 
-    while (i < corrected.length && bucket.length < 3) {
+    while (i < corrected.length && bucket.length < 4) {
       const next = corrected[i];
       const prev = bucket[bucket.length - 1];
       const pause = next.start - prev.end;
       const bucketDur = next.start - bucket[0].start;
 
-      // Break on vocal pauses
-      if (pause > 0.32) break;
+      // Always break cleanly on real vocal pauses so silence breathing stays intact
+      if (pause > 0.35) break;
 
-      // Stop if a known idiom starts at `next` so we preserve it intact!
-      if (findIdiomLenAt(i) >= 2) break;
+      // Stop if a known idiom starts at `next` and current bucket already has comfortable duration
+      if (findIdiomLenAt(i) >= 2 && bucketDur >= 0.55) break;
 
       const prevIsFiller = DANGLING_EDGE_WORDS.has(norm(prev.word));
       const nextIsBoundary = SPLIT_BOUNDARY_WORDS.has(norm(next.word));
 
-      // Always absorb the next content word if current bucket ends in a filler ("le", "de", "à", "ses")
+      // Always absorb the next content word if current bucket ends in a filler ("le", "de", "à", "mon")
       if (prevIsFiller) {
         bucket.push(next);
         i += 1;
         continue;
       }
 
-      // Break before a clause preposition/conjunction if we already have >= 1 content word
-      if (nextIsBoundary && bucket.length >= 1) break;
+      // Break before a clause boundary once we already have a readable span (>= 0.85s)
+      if (nextIsBoundary && bucketDur >= 0.85) break;
 
-      // Break once we have a comfortable reading duration (>= 0.65s) and at least 1 strong word
-      if (bucketDur >= 0.65) break;
+      // Target ~0.95s - 1.55s per visual cut so every word stays clearly readable
+      if (bucketDur >= 1.15 && bucket.length >= 2) break;
 
-      // Don't start a 3-word group that ends on a dangling preposition/article
-      if (bucket.length === 2 && DANGLING_EDGE_WORDS.has(norm(next.word))) {
+      // Avoid ending a 4-word group on a dangling preposition/article
+      if (bucket.length === 3 && DANGLING_EDGE_WORDS.has(norm(next.word))) {
         break;
       }
 
@@ -447,7 +448,7 @@ function runLocalMiniAiPlanner(
       i += 1;
     }
 
-    // Trim trailing pure-filler word back onto the next cut (e.g. "monde de" -> keep "monde", push "de" to "de demain")
+    // Trim trailing pure-filler word back onto the next cut (e.g. "monde de" -> "monde" + "de demain")
     if (
       bucket.length >= 2 &&
       DANGLING_EDGE_WORDS.has(norm(bucket[bucket.length - 1].word)) &&
@@ -469,9 +470,41 @@ function runLocalMiniAiPlanner(
     });
   }
 
+  // Post-pass: absorb any ultra-short orphan cut (< 0.42s, 1 word) into its closest
+  // non-paused neighbor so the viewer never gets an unreadable 0.2s flash!
+  const smoothedCuts: SyncedWordItem[] = [];
+  for (let idx = 0; idx < cuts.length; idx++) {
+    const cur = cuts[idx];
+    const curWords = cur.word.split(/\s+/).length;
+    const curDur = cur.end - cur.start;
+    const prev = smoothedCuts[smoothedCuts.length - 1];
+    const next = cuts[idx + 1];
+
+    if (curWords === 1 && curDur < 0.42) {
+      const gapPrev = prev ? cur.start - prev.end : Infinity;
+      const gapNext = next ? next.start - cur.end : Infinity;
+
+      if (prev && gapPrev <= 0.22 && prev.word.split(/\s+/).length <= 3) {
+        prev.word = `${prev.word} ${cur.word}`;
+        prev.end = Math.max(prev.end, cur.end);
+        prev.rawTranscript = `${prev.rawTranscript ?? prev.word} ${cur.rawTranscript ?? cur.word}`;
+        prev.searchQuery = `"${prev.word}" ${themeTag}`.trim();
+        continue;
+      }
+      if (next && gapNext <= 0.22 && next.word.split(/\s+/).length <= 3) {
+        next.word = `${cur.word} ${next.word}`;
+        next.start = cur.start;
+        next.rawTranscript = `${cur.rawTranscript ?? cur.word} ${next.rawTranscript ?? next.word}`;
+        next.searchQuery = `"${next.word}" ${themeTag}`.trim();
+        continue;
+      }
+    }
+    smoothedCuts.push(cur);
+  }
+
   return {
     theme,
-    cuts,
+    cuts: smoothedCuts,
     engine: "local-ai",
   };
 }
@@ -500,9 +533,10 @@ On te donne une liste de mots horodatés extraits d'un extrait audio${referenceL
 
 Objectif :
 1. Détermine un thème éditorial de presse cohérent en 2 ou 3 mots-clés propres (ex: "société jeunesse économie", "technologie futur IA")${customTheme ? ` (thème souhaité : "${customTheme}")` : ""}.
-2. Regroupe les mots en séquences visuelles de 1 à 3 mots MAXIMUM (4 mots uniquement pour une expression française courante comme "l'appât du gain" ou "monde d'aujourd'hui") qui :
-   - Ont un rythme confortable (~0.6s à 1.2s par plan, évite les plans < 0.35s).
-   - Correspondent à des mots ou expressions RÉELLEMENT trouvables mot-pour-mot dans des articles de presse (évite les groupes bizarres comme "Bah il est mort à vingt" -> coupe en "mort" + "à vingt" ; "appâté par l'appât du gain" -> coupe en "appâté" + "l'appât du gain").
+2. Regroupe les mots en séquences visuelles de 2 à 4 mots qui :
+   - Ont un rythme fluide et lisible (~0.95s à 1.75s par plan, évite absolument les micro-plans < 0.45s qui clignotent trop vite).
+   - Respectent toujours les vraies pauses vocales (> 0.35s) sans fusionner deux phrases séparées par un silence.
+   - Correspondent à des expressions naturelles (ex : "l'appât du gain", "reine de mon palais", "monde d'aujourd'hui").
    - Sont couvrants et ordonnés (indices contigus de 0 à ${words.length - 1}, sans doublon).
 3. Pour chaque coupe, fournis une "searchQuery" journalistique courte (en lien avec le thème global, sans mots vulgaires qui bloqueraient la recherche).
 

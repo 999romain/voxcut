@@ -55,10 +55,17 @@ async function captureSyncedWord(
 
   const wordTokens = target.word.trim().split(/\s+/).filter(Boolean);
   const splitDepth = target.autoSplitDepth ?? 0;
+  const clipSpanSec =
+    target.endTimeSec !== undefined && target.startTimeSec !== undefined
+      ? target.endTimeSec - target.startTimeSec
+      : 1.0;
+
+  // Only Auto-Split genuinely long phrases (>= 4 words or >= 1.5s) so short 2-3 word
+  // groups aren't shattered into frantic unreadable 0.25s flashes!
   const canAutoSplit =
     project.settings.autoSplitOnFail !== false &&
-    wordTokens.length >= 2 &&
-    splitDepth < 2;
+    splitDepth < 1 &&
+    (wordTokens.length >= 4 || (wordTokens.length >= 3 && clipSpanSec >= 1.55));
 
   try {
     const result = await captureWordFromWeb({

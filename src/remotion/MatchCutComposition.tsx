@@ -89,7 +89,7 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
     const syncOffsetSec = (audio?.syncOffsetMs ?? 0) / 1000;
     const anticipationSec = Math.max(
       0,
-      Math.min(0.25, (audio?.highlightAnticipationMs ?? 75) / 1000)
+      Math.min(0.25, (audio?.highlightAnticipationMs ?? 120) / 1000)
     );
     const anticipationFrames = Math.round(anticipationSec * fps);
     const silenceMode = audio?.silenceMode ?? "fade";
@@ -177,6 +177,14 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
           }
 
           const clipFrames = Math.max(4, clipEndFrame - from);
+          const spokenFrames = Math.round(
+            Math.max(0.15, curEndSec - timing[idx].startSec) * fps
+          );
+          // Punchy highlighter sweep synced to vocal delivery so words read cleanly on the downbeat
+          const highlightSweepFrames = Math.max(
+            8,
+            Math.min(24, Math.round(spokenFrames * 0.5))
+          );
 
           return (
             <Sequence
@@ -193,6 +201,7 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
                 assetBaseUrl={assetBaseUrl}
                 showCrosshair={showCrosshair}
                 highlightDelayFrames={highlightDelayFrames}
+                highlightSweepFrames={highlightSweepFrames}
                 fadeOutFrames={fadeOutFrames}
               />
             </Sequence>

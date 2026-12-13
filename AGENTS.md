@@ -23,20 +23,20 @@ It produces documentary-style **Match-Cut** videos from real press articles in t
 | `src/lib/scraper/tokenizer.ts` | `smart` / `words` / `lines` tokenization + FR/EN language heuristic. |
 | `src/lib/scraper/search.ts` | Multi-provider search (optional Serper, Bing News RSS, DuckDuckGo HTML, filtered Wikipedia fallback) guided by clean `editorialTheme` keywords (never raw slang/lyrics). |
 | `src/lib/scraper/popupCleaner.ts` | Single-pass CMP/cookie banner & modal remover across main frame + iframes. |
-| `src/lib/scraper/domLocator.ts` | `TreeWalker` + `Range.getBoundingClientRect()` editorial occurrence scorer, viewport centering, obstruction clearing (`elementsFromPoint`), and bbox measurement. |
-| `src/lib/scraper/captureService.ts` | Shared headless Chromium manager + `ConcurrencyQueue` (`queue.ts`). Captures `1440×810 @ 3x` (`4320×2430`) lossless PNG masters + ~20 KB cropped JPEG thumbnails + JSON sidecars. |
+| `src/lib/scraper/domLocator.ts` | `TreeWalker` + `Range.getBoundingClientRect()` single-line complete-phrase scorer, ancestor visibility check (rejects `sr-only`/carousels/`<figure>`), viewport centering, 3-point `elementsFromPoint` uncovered verification, and bbox measurement. |
+| `src/lib/scraper/captureService.ts` | Shared headless Chromium manager + `ConcurrencyQueue` (`queue.ts`). Captures `1440×810 @ 3x` (`4320×2430`) lossless PNG masters + ~20 KB cropped JPEG thumbnails + JSON sidecars, with a local archival broadsheet fallback (`archive.presse`, `white-space: nowrap`) when no web press article matches slang/contractions. |
 | `src/lib/scraper/projectRunner.ts` | Async capture orchestrator for Text/BPM projects and single-word regeneration. |
 | `src/lib/audio/ffmpeg.ts` | Auto-resolves bundled `@remotion/compositor-*` `ffmpeg`/`ffprobe` (setting `DYLD_LIBRARY_PATH`/`LD_LIBRARY_PATH`), probes duration, trims `[start, end]` to stereo 192k MP3 (`0.0s`) + 16 kHz mono PCM WAV. |
-| `src/lib/audio/lyricsMatcher.ts` | LRCLIB search, filename track parser, synced LRC slicer (`parseSyncedLrcToWords`), Needleman-Wunsch lyrics aligner, rhythm/count/line grouping, word splitting, and anchor-keyword extraction. |
-| `src/lib/audio/transcribeService.ts` | Hybrid transcription engine: auto LRCLIB lookup → Groq / OpenAI / local Metal `whisper.cpp` (`@remotion/install-whisper-cpp`) → hallucination detector + plain-pass / LRCLIB-sync rescue. |
-| `src/lib/audio/audioProjectRunner.ts` | Launches Playwright only on `selected: true` synced words and performs **recursive Auto-Split** (`smartSplitPhrase`) on failed multi-word phrases up to depth 2. |
-| `src/lib/ai/editorialPlanner.ts` | Mini IA planner: Gemini 2.5 Flash / Groq Llama 3.3 / OpenAI GPT-4o-mini if keys exist, else zero-config local FR/EN idiom & syntax chunker + thematic classifier (`inferEditorialTheme`) + `smartSplitPhrase`. |
+| `src/lib/audio/lyricsMatcher.ts` | LRCLIB search, filename track parser, synced LRC slicer (`parseSyncedLrcToWords` with `-120ms` reaction lead, `0.052s/char` cadence, and verse breath separation), Needleman-Wunsch lyrics aligner, rhythm/count/line grouping, and word splitting. |
+| `src/lib/audio/transcribeService.ts` | Hybrid transcription engine: auto LRCLIB lookup → Groq / OpenAI / local Metal `whisper.cpp` using acoustic DTW timestamps (`cap.timestampMs - 90ms`) + single-line `--prompt` → hallucination & LRCLIB lexical-overlap detector (`< 22%`) + priority rescue to `lrclib-sync`. |
+| `src/lib/audio/audioProjectRunner.ts` | Launches Playwright only on `selected: true` synced words and performs Auto-Split (`smartSplitPhrase`) only on long failed phrases (`>= 4` words or `>= 1.55s`) to keep cuts readable. |
+| `src/lib/ai/editorialPlanner.ts` | Mini IA planner: Gemini 2.5 Flash / Groq Llama 3.3 / OpenAI GPT-4o-mini if keys exist, else zero-config local FR/EN idiom & syntax chunker targeting `2–4` words (`~0.95s–1.7s/cut`) + orphan `< 0.42s` smoothing + thematic classifier (`inferEditorialTheme`). |
 | `src/lib/remotion/renderService.ts` | Server-side `@remotion/bundler` + `@remotion/renderer` H.264 60 fps (`crf: 14`, `imageFormat: "png"`) exporter with source-mtime bundle invalidation, explicit browser resolution, and active-job tracking. |
-| `src/remotion/WordHighlightSequence.tsx` | Single match-cut shot: HiDPI native layout scaling, focal-point lock, organic chisel-tip SVG Stabilo animation, Ken Burns + 3D tilt, optional fade-out into vocal silences. |
-| `src/remotion/MatchCutComposition.tsx` | Full timeline: BPM `Series` mode OR Audio-Synced `<Sequence>` mode with `<Audio>`, `syncOffsetMs`, `highlightAnticipationMs`, and `silenceMode` (`"fade"` / `"hold"`). |
+| `src/remotion/WordHighlightSequence.tsx` | Single match-cut shot: HiDPI native layout scaling, focal-point lock, 6 varied camera choreographies (`push-in`, `pull-back`, `pan-glide`, `snap-tilt`, `depth-sweep`, `stop-motion`) + 3 organic Stabilo styles (`chisel-sweep`, `double-pass`, `ink-stamp`), vocal-matched sweep speed, optional fade-out into silences. |
+| `src/remotion/MatchCutComposition.tsx` | Full timeline: BPM `Series` mode OR Audio-Synced `<Sequence>` mode with `<Audio>`, `syncOffsetMs`, `highlightAnticipationMs` (default `120ms`), vocal-paced `highlightSweepFrames` (`8–24`), and `silenceMode` (`"fade"` / `"hold"`). |
 | `src/remotion/PaperGrainOverlay.tsx` | GPU-composited 12 fps stop-motion paper grain using `/textures/paper-grain.png`. |
-| `src/components/VoxCutStudio.tsx` | Main dark Studio UI with 3-step audio stepper, live activity log strip, Remotion Player, filmstrip, and inspector. |
-| `src/components/AudioTrimmerPanel.tsx` | File upload / direct URL import + WaveSurfer v8 Regions interactive trimmer. |
+| `src/components/VoxCutStudio.tsx` | Streamlined dark Studio UI with live playhead-synced word cue bar, quick visual presets (`Docu / Dynamique / Épuré`), collapsible advanced settings, expandable sync editor, Remotion Player, filmstrip, and inspector. |
+| `src/components/AudioTrimmerPanel.tsx` | File upload / direct URL import + WaveSurfer v8 Regions trimmer + 1-click Auto-Pilot (`Créer la vidéo synchronisée`) chaining `transcribe → plan → sync/capture`. |
 | `src/components/SyncedWordsEditor.tsx` | Collapsible Step 2 editor: Mini IA status banner, grouping menu, LRCLIB drawer (`⚡ Synchro exacte`), visual silence-gap markers, and live sync sliders. |
 | `src/components/RemotionPreview.tsx` | Memoized `@remotion/player` wrapper (`16:9` & `9:16`). |
 
@@ -94,14 +94,21 @@ These are real bugs already encountered and fixed in this codebase. **Preserve e
 7. **Keep HTTP `Range` (`206 Partial Content`) on `/api/assets/[projectId]/[...filepath]`:**
    - WaveSurfer.js and Remotion `<Audio>` in Safari/Chrome require `Accept-Ranges: bytes` + `206` responses to seek accurately.
 
-8. **Keep `whisper.cpp` anti-hallucination flags & absolute paths:**
+8. **Keep `whisper.cpp` DTW acoustic timestamps, single-line prompt & hallucination guards:**
    - `whisper.cpp` runs with `cwd: data/whisper.cpp`, so `inputPath` MUST be `path.resolve(...)`.
-   - Keep `--suppress-regex` and `--prompt` (seeded with LRCLIB excerpt when available) — without them, `ggml-small.bin` hallucinates `*Musique d'outro*` on melodic/autotuned rap tracks.
+   - Use **`cap.timestampMs` (`t_dtw * 10` minus `90ms` onset lead)** rather than `cap.startMs` (`offsets.from`), which drifts 400–900 ms early on music.
+   - Flatten newlines in `--prompt` (`\r?\n+` → `", "`) to avoid Cyrillic/Hebrew BPE token corruption at line breaks.
+   - Keep `--suppress-regex`, unlimited-length YouTube hallucination detection (`Musique de fin`, `à la prochaine`, etc.), and LRCLIB `< 22%` lexical-overlap rescue into `lrclib-sync` (`-120ms` reaction lead).
 
-9. **Keep `remotion` package versions pinned identically:**
-   - `remotion`, `@remotion/player`, `@remotion/renderer`, and `@remotion/bundler` MUST share the exact same version (`4.0.300`) in `package.json`.
+9. **Keep strict single-line & uncovered-text DOM checks in `domLocator.ts`:**
+   - Reject wrapped multi-line occurrences (`getVisualLineRects().length !== 1`) so multi-word phrases are never half-highlighted.
+   - Keep ancestor visibility checks (`opacity`, `clip`, `overflow: hidden`) and 3-point `elementsFromPoint()` checks so words hidden behind carousel `<img>` or `sr-only` blocks are always rejected.
+   - Keep `white-space: nowrap` around the target phrase in the `archive.presse` broadsheet fallback in `captureService.ts`.
 
-10. **DO NOT run `npm run build` while `npm run dev` is running:**
+10. **Keep `remotion` package versions pinned identically:**
+    - `remotion`, `@remotion/player`, `@remotion/renderer`, and `@remotion/bundler` MUST share the exact same version (`4.0.300`) in `package.json`.
+
+11. **DO NOT run `npm run build` while `npm run dev` is running:**
     - It overwrites `.next/` under the active dev server and causes `ENOENT: .next/routes-manifest.json`. Use `npm run typecheck` for verification during dev; only run `npm run build` when the dev server is stopped.
 
 ---
