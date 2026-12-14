@@ -78,7 +78,21 @@ export async function GET(
     };
 
     if (shouldDownload) {
-      headers["Content-Disposition"] = `attachment; filename="${path.basename(resolved)}"`;
+      const requestedName = url.searchParams.get("name")?.trim();
+      const safeName = requestedName
+        ? requestedName
+            .replace(/[\r\n"\\/:*?<>|]+/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 96)
+        : path.basename(resolved);
+      const fallbackAscii = safeName
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-zA-Z0-9._() -]+/g, "_")
+        .trim() || path.basename(resolved);
+      headers["Content-Disposition"] =
+        `attachment; filename="${fallbackAscii}"; filename*=UTF-8''${encodeURIComponent(safeName)}`;
     }
 
     return new NextResponse(new Uint8Array(data), { status: 200, headers });

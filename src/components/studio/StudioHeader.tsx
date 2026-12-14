@@ -1,8 +1,21 @@
 "use client";
 
 import React from "react";
-import { Check, Download, Film, FolderOpen, Loader2, Trash2 } from "lucide-react";
-import type { ProjectData, ProjectSettings, VideoFps } from "@/types/project";
+import {
+  Check,
+  Download,
+  ExternalLink,
+  Film,
+  FolderOpen,
+  Loader2,
+  Trash2,
+} from "lucide-react";
+import type {
+  ExportQuality,
+  ProjectData,
+  ProjectSettings,
+  VideoFps,
+} from "@/types/project";
 
 interface StudioHeaderProps {
   project: ProjectData | null;
@@ -10,6 +23,7 @@ interface StudioHeaderProps {
   settings: ProjectSettings;
   dims: { width: number; height: number };
   projectFps: VideoFps;
+  exportQuality: ExportQuality;
   totalSec: string;
   readyCount: number;
   isRendering: boolean;
@@ -17,7 +31,9 @@ interface StudioHeaderProps {
   onSelectProject: (project: ProjectData) => void;
   onDeleteProject: () => void;
   onToggleFps: () => void;
+  onChangeExportQuality: (quality: ExportQuality) => void;
   onStartRender: () => void;
+  onRevealRender: () => void;
 }
 
 export function StudioHeader({
@@ -26,6 +42,7 @@ export function StudioHeader({
   settings,
   dims,
   projectFps,
+  exportQuality,
   totalSec,
   readyCount,
   isRendering,
@@ -33,7 +50,9 @@ export function StudioHeader({
   onSelectProject,
   onDeleteProject,
   onToggleFps,
+  onChangeExportQuality,
   onStartRender,
+  onRevealRender,
 }: StudioHeaderProps) {
   const hasSource = Boolean(
     project &&
@@ -179,20 +198,71 @@ export function StudioHeader({
         </div>
 
         {hasExport && project?.render.outputUrl && (
-          <a
-            href={`${project.render.outputUrl}?download=1`}
-            className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#4cc38a]/35 bg-[#4cc38a]/12 px-3 text-[13px] font-medium text-[#4cc38a] transition-colors duration-150 hover:bg-[#4cc38a]/20"
-          >
-            <Download className="h-4 w-4" strokeWidth={1.5} />
-            Télécharger
-          </a>
+          <div className="flex items-center gap-1.5">
+            <a
+              href={`${project.render.outputUrl}?download=1${
+                project.render.downloadName
+                  ? `&name=${encodeURIComponent(project.render.downloadName)}`
+                  : ""
+              }`}
+              download={project.render.downloadName}
+              title={
+                project.render.downloadName || "Télécharger la vidéo MP4"
+              }
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#4cc38a]/35 bg-[#4cc38a]/12 px-3 text-[13px] font-medium text-[#4cc38a] transition-colors duration-150 hover:bg-[#4cc38a]/20"
+            >
+              <Download className="h-4 w-4" strokeWidth={1.5} />
+              <span>Télécharger</span>
+              <span className="hidden font-mono text-[11px] opacity-80 sm:inline">
+                {project.render.quality === "draft" ? "720p" : "1080p"}
+              </span>
+            </a>
+            <button
+              type="button"
+              onClick={onRevealRender}
+              title="Révéler dans le Finder (prêt pour AirDrop)"
+              aria-label="Révéler dans le Finder"
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#efe9de]/[0.1] bg-[#1c1a18] text-[#aaa398] transition-colors duration-150 hover:border-[#efe9de]/[0.24] hover:text-[#efe9de]"
+            >
+              <ExternalLink className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+          </div>
         )}
+
+        <div className="flex items-center rounded-lg border border-[#efe9de]/[0.1] bg-[#1c1a18] p-0.5">
+          <button
+            type="button"
+            disabled={isRendering}
+            onClick={() => onChangeExportQuality("draft")}
+            title="Brouillon rapide 720p 30 fps (~3x plus rapide pour vérifier sur téléphone)"
+            className={`h-8 rounded-md px-2 font-mono text-[11px] font-medium transition-colors duration-150 ${
+              exportQuality === "draft"
+                ? "bg-[#262421] text-[#efe9de]"
+                : "text-[#8a847a] hover:text-[#aaa398]"
+            }`}
+          >
+            720p
+          </button>
+          <button
+            type="button"
+            disabled={isRendering}
+            onClick={() => onChangeExportQuality("hd")}
+            title="Export final TikTok HD 1080p pleine qualité"
+            className={`h-8 rounded-md px-2 font-mono text-[11px] font-medium transition-colors duration-150 ${
+              exportQuality === "hd"
+                ? "bg-[#262421] text-[#efe9de]"
+                : "text-[#8a847a] hover:text-[#aaa398]"
+            }`}
+          >
+            HD
+          </button>
+        </div>
 
         <button
           type="button"
           disabled={readyCount === 0 || isRendering || isScraping}
           onClick={onStartRender}
-          className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#efe9de] px-4 text-[13px] font-medium text-[#12110f] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-colors duration-150 hover:bg-[#e5ddd0] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex h-9 items-center gap-2 rounded-lg bg-[#efe9de] px-3.5 text-[13px] font-medium text-[#12110f] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)] transition-colors duration-150 hover:bg-[#e5ddd0] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {isRendering ? (
             <>
@@ -206,7 +276,7 @@ export function StudioHeader({
           ) : (
             <>
               <Film className="h-4 w-4" strokeWidth={1.5} />
-              Exporter en MP4
+              {exportQuality === "draft" ? "Exporter 720p" : "Exporter HD"}
             </>
           )}
         </button>

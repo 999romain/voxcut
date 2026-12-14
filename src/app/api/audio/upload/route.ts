@@ -4,6 +4,7 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { probeAudioDuration } from "@/lib/audio/ffmpeg";
+import { parseArtistAndTitleFromFilename } from "@/lib/audio/lyricsMatcher";
 import {
   fetchPublicBinaryWithLimit,
   verifyMutationRequest,
@@ -156,6 +157,7 @@ export async function POST(request: Request) {
     const originalDurationSec = await probeAudioDuration(sourcePath);
     const defaultEnd = Math.min(originalDurationSec, 15);
     const now = new Date().toISOString();
+    const parsedTrack = parseArtistAndTitleFromFilename(originalName);
 
     const project: ProjectData = {
       id: projectId,
@@ -166,6 +168,12 @@ export async function POST(request: Request) {
         ...partialSettings,
         // Disable marker SFX by default in music mode so vocals stay crystal clear
         soundDesign: false,
+        introTitle: partialSettings.introTitle ?? {
+          enabled: Boolean(parsedTrack.trackTitle),
+          artist: parsedTrack.artist,
+          trackTitle: parsedTrack.trackTitle,
+          showTopCredit: false,
+        },
       },
       words: [],
       audio: {
@@ -180,6 +188,8 @@ export async function POST(request: Request) {
         silenceMode: "fade",
         silenceThresholdSec: 0.45,
         volume: 1,
+        fadeInSec: 0.25,
+        fadeOutSec: 0.55,
       },
       syncedWords: [],
       status: "idle",

@@ -93,7 +93,7 @@ const BROWSER_LOCATOR_FN = `(async function ({ rawWord, dpr }) {
       }
       const cls = typeof cur.className === "string" ? cur.className : "";
       if (
-        /\\b(hatnote|homonymie|bandeau-article|bandeau-niveau-information|ambox|infobox|navbox|toc|mw-editsection|reference|breadcrumbs?|sr-only|visually-hidden|screen-reader|carousel|slider|swiper|gallery|slideshow|lightbox)\\b/i.test(
+        /\\b(hatnote|homonymie|bandeau-article|bandeau-niveau-information|ambox|infobox|navbox|toc|mw-editsection|reference|breadcrumbs?|sr-only|visually-hidden|screen-reader|carousel|slider|swiper|gallery|slideshow|lightbox|mega-?menu|drawer|modal|paywall|poool|didomi|newsletter|cookie-?banner)\\b/i.test(
           cls
         )
       ) {
@@ -378,6 +378,28 @@ const BROWSER_LOCATOR_FN = `(async function ({ rawWord, dpr }) {
       continue;
     }
 
+    // Re-settle 2 frames AFTER hiding any sticky/fixed overlays and re-measure exact bbox!
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))
+    );
+
+    const settledLines = getVisualLineRects(range);
+    if (settledLines.length !== 1) continue;
+    const settledRect = settledLines[0];
+
+    if (
+      settledRect.left < 8 ||
+      settledRect.top < 8 ||
+      settledRect.right > window.innerWidth - 8 ||
+      settledRect.bottom > window.innerHeight - 8
+    ) {
+      continue;
+    }
+
+    // Save the exact live Range and parent so captureService can detect late CLS or popups after screenshot
+    window.__voxcutTargetRange = range;
+    window.__voxcutTargetParent = targetParent;
+
     const vw = window.innerWidth;
     const vh = window.innerHeight;
 
@@ -389,10 +411,10 @@ const BROWSER_LOCATOR_FN = `(async function ({ rawWord, dpr }) {
     const contextSnippet =
       fullContext.length > 220 ? fullContext.slice(0, 217) + "…" : fullContext;
 
-    const x = Math.round(finalRect.left * 100) / 100;
-    const y = Math.round(finalRect.top * 100) / 100;
-    const width = Math.round(finalRect.width * 100) / 100;
-    const height = Math.round(finalRect.height * 100) / 100;
+    const x = Math.round(settledRect.left * 100) / 100;
+    const y = Math.round(settledRect.top * 100) / 100;
+    const width = Math.round(settledRect.width * 100) / 100;
+    const height = Math.round(settledRect.height * 100) / 100;
 
     return {
       bbox: {
@@ -432,4 +454,73 @@ export async function locateAndCenterWord(
   const payload = JSON.stringify({ rawWord: targetWord, dpr: deviceScaleFactor });
   const result = await page.evaluate(`${BROWSER_LOCATOR_FN}(${payload})`);
   return (result as LocatedWordResult | null) ?? null;
+}
+
+const BROWSER_REMEASURE_FN = `((dpr) => {
+  const range = window.__voxcutTargetRange;
+  const targetParent = window.__voxcutTargetParent;
+  if (!range) return null;
+  const rects = Array.from(range.getClientRects()).filter((r) => r.width >= 2 && r.height >= 4);
+  if (rects.length === 0) return null;
+  let minX = rects[0].left;
+  let minY = rects[0].top;
+  let maxX = rects[0].right;
+  let maxY = rects[0].bottom;
+  for (let i = 1; i < rects.length; i++) {
+    if (Math.abs(rects[i].top - rects[0].top) > Math.max(8, rects[0].height * 0.55)) {
+      return null;
+    }
+    minX = Math.min(minX, rects[i].left);
+    minY = Math.min(minY, rects[i].top);
+    maxX = Math.max(maxX, rects[i].right);
+    maxY = Math.max(maxY, rects[i].bottom);
+  }
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  if (minX < 4 || minY < 4 || maxX > vw - 4 || maxY > vh - 4) return null;
+  // Also verify no delayed popup/mega-menu appeared on top of the text during screenshot
+  if (targetParent) {
+    const midX = Math.max(1, Math.min(vw - 2, (minX + maxX) / 2));
+    const midY = Math.max(1, Math.min(vh - 2, (minY + maxY) / 2));
+    const topEl = document.elementFromPoint(midX, midY);
+    if (
+      topEl &&
+      topEl !== targetParent &&
+      !topEl.contains(targetParent) &&
+      !targetParent.contains(topEl)
+    ) {
+      return null;
+    }
+  }
+  const x = Math.round(minX * 100) / 100;
+  const y = Math.round(minY * 100) / 100;
+  const width = Math.round((maxX - minX) * 100) / 100;
+  const height = Math.round((maxY - minY) * 100) / 100;
+  return {
+    x,
+    y,
+    width,
+    height,
+    imageWidth: vw,
+    imageHeight: vh,
+    deviceScaleFactor: dpr,
+    nx: Number((x / vw).toFixed(6)),
+    ny: Number((y / vh).toFixed(6)),
+    nWidth: Number((width / vw).toFixed(6)),
+    nHeight: Number((height / vh).toFixed(6))
+  };
+})`;
+
+/**
+ * Re-reads the exact live DOM Range coordinates right after screenshot to detect
+ * any late layout shift (lazy ad banner, webfont swap, sticky bar collapse).
+ */
+export async function remeasureLocatedWord(
+  page: Page,
+  deviceScaleFactor = 2
+): Promise<WordBoundingBox | null> {
+  const result = await page.evaluate(
+    `${BROWSER_REMEASURE_FN}(${JSON.stringify(deviceScaleFactor)})`
+  );
+  return (result as WordBoundingBox | null) ?? null;
 }

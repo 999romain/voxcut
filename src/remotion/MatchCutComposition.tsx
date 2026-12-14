@@ -1,10 +1,19 @@
 import React from "react";
-import { AbsoluteFill, Audio, Sequence, Series, useVideoConfig } from "remotion";
+import {
+  AbsoluteFill,
+  Audio,
+  interpolate,
+  Sequence,
+  Series,
+  useVideoConfig,
+} from "remotion";
 import {
   getWordDurationInFrames,
   type MatchCutCompositionProps,
 } from "@/types/project";
+import { IntroTitleCard } from "./IntroTitleCard";
 import { PaperGrainOverlay } from "./PaperGrainOverlay";
+import { TiktokSafeZoneOverlay } from "./TiktokSafeZoneOverlay";
 import { WordHighlightSequence } from "./WordHighlightSequence";
 
 function resolveAssetUrl(url: string, assetBaseUrl?: string): string {
@@ -33,8 +42,15 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
   audio,
   assetBaseUrl,
   showCrosshair = false,
+  showTiktokSafeZone = false,
 }) => {
-  const { fps, durationInFrames: totalDurationInFrames } = useVideoConfig();
+  const {
+    fps,
+    durationInFrames: totalDurationInFrames,
+    width: canvasW,
+    height: canvasH,
+  } = useVideoConfig();
+  const isVertical = canvasH > canvasW;
 
   const readyWords = words.filter(
     (w) => w.status === "ready" && Boolean(w.imageUrl) && Boolean(w.bbox)
@@ -45,6 +61,83 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
     isAudioSynced && audio?.trimmedUrl
       ? resolveAssetUrl(audio.trimmedUrl, assetBaseUrl)
       : "";
+
+  const baseVolume = Math.max(0, Math.min(1, audio?.volume ?? 1));
+  const fadeInFrames = Math.round(
+    Math.max(0, Math.min(2, audio?.fadeInSec ?? 0.25)) * fps
+  );
+  const fadeOutFrames = Math.round(
+    Math.max(0, Math.min(2.5, audio?.fadeOutSec ?? 0.55)) * fps
+  );
+
+  const computeAudioVolume = (f: number): number => {
+    let factor = 1;
+    if (fadeInFrames > 1 && f < fadeInFrames) {
+      factor *= interpolate(f, [0, fadeInFrames], [0, 1], {
+        extrapolateLeft: "clamp",
+        extrapolateRight: "clamp",
+      });
+    }
+    if (
+      fadeOutFrames > 1 &&
+      f > totalDurationInFrames - fadeOutFrames
+    ) {
+      factor *= interpolate(
+        f,
+        [totalDurationInFrames - fadeOutFrames, totalDurationInFrames],
+        [1, 0],
+        {
+          extrapolateLeft: "clamp",
+          extrapolateRight: "clamp",
+        }
+      );
+    }
+    return baseVolume * factor;
+  };
+
+  const introCfg = settings.introTitle;
+  const hasTopCredit = Boolean(
+    introCfg?.showTopCredit &&
+      (introCfg.artist.trim() || introCfg.trackTitle.trim())
+  );
+  const topCreditText = [introCfg?.artist.trim(), introCfg?.trackTitle.trim()]
+    .filter(Boolean)
+    .join(" — ");
+
+  const topCreditElement = hasTopCredit ? (
+    <div
+      style={{
+        position: "absolute",
+        top: isVertical ? 236 : 42,
+        left: isVertical ? 48 : 52,
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 10,
+        padding: isVertical ? "9px 16px" : "7px 14px",
+        borderRadius: 8,
+        backgroundColor: "rgba(18, 17, 15, 0.78)",
+        border: "1px solid rgba(239, 233, 222, 0.14)",
+        color: "#efe9de",
+        fontFamily:
+          '"Instrument Sans", -apple-system, BlinkMacSystemFont, sans-serif',
+        fontSize: isVertical ? 24 : 20,
+        fontWeight: 500,
+        letterSpacing: "-0.01em",
+        pointerEvents: "none",
+      }}
+    >
+      <span
+        style={{
+          width: 10,
+          height: 10,
+          borderRadius: 999,
+          backgroundColor: settings.highlighterColor,
+          flexShrink: 0,
+        }}
+      />
+      <span>{topCreditText}</span>
+    </div>
+  ) : null;
 
   if (readyWords.length === 0) {
     return (
@@ -60,7 +153,7 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
         }}
       >
         {trimmedAudioSrc && (
-          <Audio src={trimmedAudioSrc} volume={audio?.volume ?? 1} />
+          <Audio src={trimmedAudioSrc} volume={computeAudioVolume} />
         )}
         <div
           style={{
@@ -136,8 +229,30 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
         }}
       >
         {trimmedAudioSrc && (
-          <Audio src={trimmedAudioSrc} volume={audio?.volume ?? 1} />
+          <Audio src={trimmedAudioSrc} volume={computeAudioVolume} />
         )}
+
+        {/* Editorial Title Card during instrumental intro (instead of empty black screen) */}
+        {hasInstrumentalIntro &&
+          introCfg?.enabled &&
+          cutFrames[0] >= Math.round(fps * 0.55) &&
+          (introCfg.artist.trim() || introCfg.trackTitle.trim()) && (
+            <Sequence
+              from={0}
+              durationInFrames={cutFrames[0]}
+              name="Intro Title Card"
+            >
+              <IntroTitleCard
+                artist={introCfg.artist}
+                trackTitle={introCfg.trackTitle}
+                highlighterColor={settings.highlighterColor}
+                durationInFrames={cutFrames[0]}
+                focalYPercent={
+                  isVertical && settings.tiktokFraming !== false ? 44 : 50
+                }
+              />
+            </Sequence>
+          )}
 
         {readyWords.map((capture, idx) => {
           const isFirst = idx === 0;
@@ -214,10 +329,14 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
           );
         })}
 
+        {topCreditElement}
+
         <PaperGrainOverlay
           enabled={settings.paperGrain}
           assetBaseUrl={assetBaseUrl}
         />
+
+        {showTiktokSafeZone && isVertical && <TiktokSafeZoneOverlay />}
       </AbsoluteFill>
     );
   }
@@ -251,10 +370,14 @@ export const MatchCutComposition: React.FC<MatchCutCompositionProps> = ({
         })}
       </Series>
 
+      {topCreditElement}
+
       <PaperGrainOverlay
         enabled={settings.paperGrain}
         assetBaseUrl={assetBaseUrl}
       />
+
+      {showTiktokSafeZone && isVertical && <TiktokSafeZoneOverlay />}
     </AbsoluteFill>
   );
 };

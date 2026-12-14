@@ -17,9 +17,22 @@ export const PartialProjectSettingsSchema = z.object({
   animationStyle: z
     .enum(["varied", "smooth", "stop-motion", "classic"])
     .optional(),
+  transitionStyle: z
+    .enum(["cut", "flash", "punch", "shake", "whip"])
+    .optional(),
   tokenMode: z.enum(["smart", "words", "lines"]).optional(),
   editorialTheme: z.string().max(160).optional(),
   autoSplitOnFail: z.boolean().optional(),
+  paperLook: z.enum(["original", "bw-editorial", "archive", "night"]).optional(),
+  tiktokFraming: z.boolean().optional(),
+  introTitle: z
+    .object({
+      enabled: z.boolean(),
+      artist: z.string().max(80),
+      trackTitle: z.string().max(120),
+      showTopCredit: z.boolean(),
+    })
+    .optional(),
 });
 
 export const SyncedWordItemSchema = z

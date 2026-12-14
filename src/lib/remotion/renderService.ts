@@ -9,7 +9,11 @@ import {
   selectComposition,
 } from "@remotion/renderer";
 import { chromium } from "playwright";
-import type { MatchCutCompositionProps } from "@/types/project";
+import type {
+  ExportQuality,
+  MatchCutCompositionProps,
+  ProjectData,
+} from "@/types/project";
 import {
   buildRenderAssetUrl,
   getRendersDir,
@@ -92,6 +96,8 @@ async function getRemotionSourceKey(): Promise<string> {
     "MatchCutComposition.tsx",
     "WordHighlightSequence.tsx",
     "PaperGrainOverlay.tsx",
+    "IntroTitleCard.tsx",
+    "TiktokSafeZoneOverlay.tsx",
   ];
   const stats = await Promise.all(
     files.map(async (f) => {
@@ -150,13 +156,53 @@ async function getRemotionBundle(): Promise<string> {
   return globalForRemotion.__voxcutBundlePromise;
 }
 
+function buildExportFilenames(
+  project: ProjectData,
+  quality: ExportQuality
+): { outputFilename: string; downloadName: string } {
+  const artist = project.settings.introTitle?.artist?.trim() ?? "";
+  const track = project.settings.introTitle?.trackTitle?.trim() ?? "";
+  const rawLabel =
+    artist && track
+      ? `${artist} - ${track}`
+      : track ||
+        (project.audio?.originalName || project.inputText || "voxcut")
+          .replace(/\.[^.]+$/, "")
+          .replace(/^SpotiDownloader\.com\s*-\s*/i, "")
+          .trim();
+
+  const cleanDisplay = rawLabel
+    .replace(/[\\/:*?"<>|]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 56) || "VoxCut";
+
+  const formatTag = project.settings.format === "9:16" ? "9x16" : "16x9";
+  const qualityTag = quality === "draft" ? "720p" : "1080p";
+  const downloadName = `${cleanDisplay} (${formatTag} ${qualityTag}).mp4`;
+
+  const slug = cleanDisplay
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 40) || "voxcut";
+
+  const suffix = Date.now().toString(36).slice(-4);
+  const outputFilename = `${slug}-${formatTag}-${qualityTag}-${suffix}.mp4`;
+
+  return { outputFilename, downloadName };
+}
+
 /**
- * Triggers a background server-side MP4 (H.264, 60fps) render via @remotion/renderer
- * tuned for fast encoding and responsive system CPU usage.
+ * Triggers a background server-side MP4 (H.264) render via @remotion/renderer
+ * supporting both ultra-fast 720p 30fps Draft and full 1080p HD export.
  */
 export async function startProjectMp4Render(
   projectId: string,
-  assetBaseUrl: string
+  assetBaseUrl: string,
+  quality: ExportQuality = "hd"
 ): Promise<void> {
   // Acquire lock synchronously BEFORE any await to prevent concurrent double-render races
   if (activeRenders.has(projectId)) {
@@ -182,6 +228,7 @@ export async function startProjectMp4Render(
       p.render = {
         status: "bundling",
         progress: 4,
+        quality,
         startedAt: new Date().toISOString(),
         error: undefined,
       };
@@ -202,13 +249,18 @@ export async function startProjectMp4Render(
       });
 
       const freshProject = (await loadProject(projectId)) ?? project;
+      const isDraft = quality === "draft";
+      const effectiveSettings = isDraft
+        ? { ...freshProject.settings, fps: 30 as const }
+        : freshProject.settings;
       const inputProps: MatchCutCompositionProps = {
         words: freshProject.words,
-        settings: freshProject.settings,
+        settings: effectiveSettings,
         mode: freshProject.mode ?? "text",
         audio: freshProject.audio,
         assetBaseUrl,
         showCrosshair: false,
+        showTiktokSafeZone: false,
       };
 
       const renderStartMs = Date.now();
@@ -233,7 +285,10 @@ export async function startProjectMp4Render(
 
         const rendersDir = getRendersDir(projectId);
         await fs.mkdir(rendersDir, { recursive: true });
-        const outputFilename = `voxcut-${projectId}-${Date.now().toString(36)}.mp4`;
+        const { outputFilename, downloadName } = buildExportFilenames(
+          freshProject,
+          quality
+        );
         const outputPath = path.join(rendersDir, outputFilename);
 
         await mutateProject(projectId, (p) => {
@@ -248,19 +303,24 @@ export async function startProjectMp4Render(
             ? Math.min(12, Math.floor(envConcurrency))
             : Math.max(4, Math.min(10, os.cpus().length - 1));
 
+        const renderScale = isDraft ? 2 / 3 : 1;
+        const outW = Math.round(composition.width * renderScale);
+        const outH = Math.round(composition.height * renderScale);
+
         console.log(
-          `[VoxCut Render] Rendu ${composition.width}x${composition.height} (${composition.durationInFrames} frames @ ${composition.fps}fps, concurrency=${renderConcurrency}, gl=${chromiumOptions?.gl ?? "default"}, hwAccel=if-possible)...`
+          `[VoxCut Render] Rendu ${quality.toUpperCase()} ${outW}x${outH} (${composition.durationInFrames} frames @ ${composition.fps}fps, concurrency=${renderConcurrency}, gl=${chromiumOptions?.gl ?? "default"}, hwAccel=if-possible)...`
         );
 
         await renderMedia({
           composition,
           serveUrl,
+          scale: renderScale,
           codec: "h264",
           pixelFormat: "yuv420p",
           hardwareAcceleration: "if-possible",
-          videoBitrate: "14M",
+          videoBitrate: isDraft ? "6M" : "14M",
           imageFormat: "jpeg",
-          jpegQuality: 95,
+          jpegQuality: isDraft ? 85 : 95,
           concurrency: renderConcurrency,
           chromiumOptions,
           puppeteerInstance: browser,
@@ -284,14 +344,16 @@ export async function startProjectMp4Render(
         const elapsedSec = ((Date.now() - renderStartMs) / 1000).toFixed(1);
         const outputUrl = buildRenderAssetUrl(projectId, outputFilename);
         console.log(
-          `[VoxCut Render] Export MP4 terminé en ${elapsedSec}s : ${outputPath}`
+          `[VoxCut Render] Export MP4 (${quality}) terminé en ${elapsedSec}s : ${outputPath}`
         );
 
         await mutateProject(projectId, (p) => {
           p.render = {
             status: "done",
             progress: 100,
+            quality,
             outputFilename,
+            downloadName,
             outputUrl,
             startedAt: p.render.startedAt,
             finishedAt: new Date().toISOString(),

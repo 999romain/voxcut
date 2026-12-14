@@ -4,6 +4,7 @@ import type { SyncedWordItem } from "@/types/project";
 import {
   alignAndGroupByLyricsLines,
   alignLyricsToTimestamps,
+  parseArtistAndTitleFromFilename,
 } from "./lyricsMatcher";
 
 function mkWords(list: Array<[string, number, number]>): SyncedWordItem[] {
@@ -90,5 +91,16 @@ test("alignAndGroupByLyricsLines produces readable chunks without losing any wor
   assert.equal(
     groups.map((g) => g.word).join(" "),
     "On fait du rap d'arabe c'est pour ça qu'on est détestés par les gens"
+  );
+});
+
+test("parseArtistAndTitleFromFilename cleans downloader prefixes and official clip tags", () => {
+  assert.deepEqual(
+    parseArtistAndTitleFromFilename("RnBoi - J'assume (Clip Officiel).mp3"),
+    { artist: "RnBoi", trackTitle: "J'assume" }
+  );
+  assert.deepEqual(
+    parseArtistAndTitleFromFilename("SpotiDownloader.com - Tiakola - Cléopâtre.mp3"),
+    { artist: "Tiakola", trackTitle: "Cléopâtre" }
   );
 });

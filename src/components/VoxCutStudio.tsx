@@ -9,6 +9,7 @@ import {
   getTotalDurationInFrames,
   getWordDurationInFrames,
   VIDEO_DIMENSIONS,
+  type ExportQuality,
   type FramingAdjustment,
   type ProjectData,
   type ProjectMode,
@@ -43,6 +44,8 @@ export function VoxCutStudio() {
     null
   );
   const [showCrosshair, setShowCrosshair] = useState(false);
+  const [showTiktokSafeZone, setShowTiktokSafeZone] = useState(false);
+  const [exportQuality, setExportQuality] = useState<ExportQuality>("hd");
   const [showAdvancedSidebar, setShowAdvancedSidebar] = useState(false);
   const [workspaceTab, setWorkspaceTab] = useState<"plans" | "sync">("plans");
   const [showActivityLog, setShowActivityLog] = useState(false);
@@ -73,6 +76,8 @@ export function VoxCutStudio() {
       silenceMode?: "fade" | "hold";
       silenceThresholdSec?: number;
       volume?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
     };
   } | null>(null);
   const lastActiveWordRef = useRef<string | null>(null);
@@ -297,6 +302,8 @@ export function VoxCutStudio() {
       silenceMode?: "fade" | "hold";
       silenceThresholdSec?: number;
       volume?: number;
+      fadeInSec?: number;
+      fadeOutSec?: number;
     }) => {
       if (!project?.id) return;
       const targetProjectId = project.id;
@@ -534,7 +541,7 @@ export function VoxCutStudio() {
       const res = await fetch(`/api/projects/${project.id}/render`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
+        body: JSON.stringify({ quality: exportQuality }),
       });
       const data = (await res.json()) as {
         project?: ProjectData;
@@ -547,6 +554,24 @@ export function VoxCutStudio() {
     } catch (err) {
       setErrorBanner(
         err instanceof Error ? err.message : "Erreur d'export MP4."
+      );
+    }
+  };
+
+  const handleRevealRender = async () => {
+    if (!project) return;
+    setErrorBanner(null);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/render/reveal`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Impossible d'ouvrir le Finder.");
+      }
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error ? err.message : "Impossible d'ouvrir le Finder."
       );
     }
   };
@@ -675,6 +700,39 @@ export function VoxCutStudio() {
     [project?.words, selectedWordId]
   );
 
+  // Studio keyboard shortcuts: Left/Right arrows step through plans when not typing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!project || project.words.length === 0) return;
+
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        const idx = project.words.findIndex((w) => w.id === selectedWord?.id);
+        const cur = idx >= 0 ? idx : 0;
+        const nextIdx =
+          e.key === "ArrowRight"
+            ? Math.min(project.words.length - 1, cur + 1)
+            : Math.max(0, cur - 1);
+        if (nextIdx !== cur) {
+          e.preventDefault();
+          handleSelectWord(project.words[nextIdx].id);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [project, selectedWord?.id, handleSelectWord]);
+
   const effectiveMode: ProjectMode = project?.mode ?? studioMode;
   const wordSec = (60 / settings.bpm).toFixed(2);
   const totalFrames = getTotalDurationInFrames(
@@ -718,6 +776,7 @@ export function VoxCutStudio() {
         settings={settings}
         dims={dims}
         projectFps={projectFps}
+        exportQuality={exportQuality}
         totalSec={totalSec}
         readyCount={readyWords.length}
         isRendering={Boolean(isRendering)}
@@ -727,7 +786,9 @@ export function VoxCutStudio() {
         onToggleFps={() =>
           updateSettings({ fps: projectFps === 60 ? 30 : 60 })
         }
+        onChangeExportQuality={setExportQuality}
         onStartRender={handleStartRender}
+        onRevealRender={handleRevealRender}
       />
 
       {errorBanner && (
@@ -762,8 +823,10 @@ export function VoxCutStudio() {
           currentPreset={currentPreset}
           showAdvancedSidebar={showAdvancedSidebar}
           showCrosshair={showCrosshair}
+          showTiktokSafeZone={showTiktokSafeZone}
           onToggleAdvanced={() => setShowAdvancedSidebar((v) => !v)}
           onToggleCrosshair={() => setShowCrosshair((v) => !v)}
+          onToggleTiktokSafeZone={() => setShowTiktokSafeZone((v) => !v)}
           onGenerate={handleGenerate}
           onUpdateSettings={updateSettings}
           onApplyPreset={applyVisualPreset}
@@ -816,6 +879,7 @@ export function VoxCutStudio() {
                   mode={effectiveMode}
                   audio={project.audio}
                   showCrosshair={showCrosshair}
+                  showTiktokSafeZone={showTiktokSafeZone}
                   onFrameChange={handlePlayerFrameChange}
                 />
 

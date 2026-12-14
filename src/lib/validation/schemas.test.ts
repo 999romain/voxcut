@@ -22,6 +22,28 @@ test("PartialProjectSettingsSchema enforces consistent BPM 45-160 and valid hex 
     PartialProjectSettingsSchema.safeParse({ highlighterColor: "red" }).success,
     false
   );
+  assert.equal(
+    PartialProjectSettingsSchema.safeParse({
+      paperLook: "bw-editorial",
+      transitionStyle: "punch",
+      tiktokFraming: true,
+      introTitle: {
+        enabled: true,
+        artist: "RnBoi",
+        trackTitle: "J'assume",
+        showTopCredit: true,
+      },
+    }).success,
+    true
+  );
+  assert.equal(
+    PartialProjectSettingsSchema.safeParse({ paperLook: "neon-glow" }).success,
+    false
+  );
+  assert.equal(
+    PartialProjectSettingsSchema.safeParse({ transitionStyle: "spin-3d" }).success,
+    false
+  );
 });
 
 test("SyncedWordItemSchema rejects end < start and enforces max length", () => {

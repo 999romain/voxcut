@@ -4,6 +4,7 @@ import React, { useMemo, useRef, useState } from "react";
 import {
   Check,
   FileText,
+  Keyboard,
   Layers,
   Loader2,
   Pause,
@@ -29,6 +30,7 @@ import {
   type LrclibHit,
 } from "./sync/LrclibSearchDrawer";
 import { SyncedWordRow } from "./sync/SyncedWordRow";
+import { TapToSyncPanel } from "./sync/TapToSyncPanel";
 
 interface SyncedWordsEditorProps {
   projectId: string;
@@ -46,6 +48,8 @@ interface SyncedWordsEditorProps {
     silenceMode?: "fade" | "hold";
     silenceThresholdSec?: number;
     volume?: number;
+    fadeInSec?: number;
+    fadeOutSec?: number;
   }) => void;
   onUpdateEditorialPrefs: (patch: {
     editorialTheme?: string;
@@ -91,9 +95,12 @@ export function SyncedWordsEditor({
     audio.silenceThresholdSec ?? 0.45
   );
   const [volume, setVolume] = useState(audio.volume ?? 1);
+  const [fadeInSec, setFadeInSec] = useState(audio.fadeInSec ?? 0.25);
+  const [fadeOutSec, setFadeOutSec] = useState(audio.fadeOutSec ?? 0.55);
   const [lyricsInput, setLyricsInput] = useState(audio.referenceLyrics ?? "");
   const [maxWordsPerLine, setMaxWordsPerLine] = useState(4);
   const [showLyricsDrawer, setShowLyricsDrawer] = useState(false);
+  const [showTapToSync, setShowTapToSync] = useState(false);
   const [lrclibQuery, setLrclibQuery] = useState("");
   const [lrclibResults, setLrclibResults] = useState<LrclibHit[]>([]);
   const [isSearchingLyrics, setIsSearchingLyrics] = useState(false);
@@ -126,12 +133,16 @@ export function SyncedWordsEditor({
     setSilenceMode(audio.silenceMode ?? "fade");
     setSilenceThresholdSec(audio.silenceThresholdSec ?? 0.45);
     setVolume(audio.volume ?? 1);
+    setFadeInSec(audio.fadeInSec ?? 0.25);
+    setFadeOutSec(audio.fadeOutSec ?? 0.55);
   }, [
     audio.highlightAnticipationMs,
     audio.syncOffsetMs,
     audio.silenceMode,
     audio.silenceThresholdSec,
     audio.volume,
+    audio.fadeInSec,
+    audio.fadeOutSec,
   ]);
 
   const rawBase =
@@ -340,6 +351,8 @@ export function SyncedWordsEditor({
           silenceMode,
           silenceThresholdSec,
           volume,
+          fadeInSec,
+          fadeOutSec,
           referenceLyrics: lyricsInput,
           applyLyricsMatch: opts.applyLyricsMatch,
           groupByLyricsLines: opts.groupByLyricsLines,
@@ -428,9 +441,30 @@ export function SyncedWordsEditor({
             </option>
           </select>
 
+          {audio.trimmedUrl && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowTapToSync((v) => !v);
+                setShowLyricsDrawer(false);
+              }}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors duration-150 ${
+                showTapToSync
+                  ? "border-[#efe9de]/[0.24] bg-[#262421] text-[#efe9de]"
+                  : "border-[#efe9de]/[0.08] bg-[#161513] text-[#aaa398] hover:border-[#efe9de]/[0.16] hover:text-[#efe9de]"
+              }`}
+            >
+              <Keyboard className="h-3.5 w-3.5" strokeWidth={1.5} />
+              Caler au clavier
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => setShowLyricsDrawer((v) => !v)}
+            onClick={() => {
+              setShowLyricsDrawer((v) => !v);
+              setShowTapToSync(false);
+            }}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors duration-150 ${
               showLyricsDrawer
                 ? "border-[#efe9de]/[0.24] bg-[#262421] text-[#efe9de]"
@@ -588,6 +622,25 @@ export function SyncedWordsEditor({
           </div>
         )}
 
+        {showTapToSync && audio.trimmedUrl && (
+          <TapToSyncPanel
+            audioUrl={audio.trimmedUrl}
+            clipDurationSec={
+              audio.trimmedDurationSec ??
+              Math.max(1, audio.trimEndSec - audio.trimStartSec)
+            }
+            items={items}
+            highlighterColor={highlighterColor}
+            onApply={(updatedItems) => {
+              setItems(updatedItems);
+              setLocalActionFeedback(
+                "Calage au clavier appliqué. Cliquez sur « Enregistrer les temps » pour mettre à jour l'aperçu."
+              );
+            }}
+            onClose={() => setShowTapToSync(false)}
+          />
+        )}
+
         {/* Timeline Rows */}
         <div className="max-h-[320px] space-y-1.5 overflow-y-auto pr-1">
           {(() => {
@@ -641,6 +694,8 @@ export function SyncedWordsEditor({
           silenceThresholdSec={silenceThresholdSec}
           silenceMode={silenceMode}
           volume={volume}
+          fadeInSec={fadeInSec}
+          fadeOutSec={fadeOutSec}
           selectedCount={selectedCount}
           highlighterColor={highlighterColor}
           isSaving={isSaving}
@@ -664,6 +719,14 @@ export function SyncedWordsEditor({
           onChangeVolume={(val) => {
             setVolume(val);
             onUpdateAudioTimingLive({ volume: val });
+          }}
+          onChangeFadeInSec={(val) => {
+            setFadeInSec(val);
+            onUpdateAudioTimingLive({ fadeInSec: val });
+          }}
+          onChangeFadeOutSec={(val) => {
+            setFadeOutSec(val);
+            onUpdateAudioTimingLive({ fadeOutSec: val });
           }}
           onApplyTimingsOnly={() => void pushSync({ captureNow: false })}
           onLaunchCaptures={() => void pushSync({ captureNow: true })}

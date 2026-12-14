@@ -25,13 +25,22 @@ interface RemotionPreviewProps {
   mode?: ProjectMode;
   audio?: AudioTrackConfig;
   showCrosshair: boolean;
+  showTiktokSafeZone?: boolean;
   onFrameChange?: (frame: number) => void;
 }
 
 export const RemotionPreview = React.memo(
   React.forwardRef<RemotionPreviewHandle, RemotionPreviewProps>(
     function RemotionPreview(
-      { words, settings, mode = "text", audio, showCrosshair, onFrameChange },
+      {
+        words,
+        settings,
+        mode = "text",
+        audio,
+        showCrosshair,
+        showTiktokSafeZone = false,
+        onFrameChange,
+      },
       ref
     ) {
       const playerRef = useRef<PlayerRef>(null);
@@ -50,8 +59,9 @@ export const RemotionPreview = React.memo(
           mode,
           audio,
           showCrosshair,
+          showTiktokSafeZone,
         }),
-        [words, settings, mode, audio, showCrosshair]
+        [words, settings, mode, audio, showCrosshair, showTiktokSafeZone]
       );
 
       useImperativeHandle(ref, () => ({

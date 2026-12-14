@@ -30,6 +30,8 @@ const AudioSyncBodySchema = z.object({
   silenceMode: z.enum(["fade", "hold"]).optional(),
   silenceThresholdSec: z.number().min(0.2).max(2.0).optional(),
   volume: z.number().min(0).max(1).optional(),
+  fadeInSec: z.number().min(0).max(2.0).optional(),
+  fadeOutSec: z.number().min(0).max(2.5).optional(),
   captureNow: z.boolean().optional(),
 });
 
@@ -67,6 +69,8 @@ export async function POST(
       silenceMode,
       silenceThresholdSec,
       volume,
+      fadeInSec,
+      fadeOutSec,
       captureNow,
     } = parsed.data;
 
@@ -171,6 +175,8 @@ export async function POST(
           p.audio.silenceThresholdSec = silenceThresholdSec;
         }
         if (volume !== undefined) p.audio.volume = volume;
+        if (fadeInSec !== undefined) p.audio.fadeInSec = fadeInSec;
+        if (fadeOutSec !== undefined) p.audio.fadeOutSec = fadeOutSec;
       }
       // Also live-update startTimeSec/endTimeSec on already-captured words for instant preview
       const mapById = new Map(nextSyncedWords.map((w) => [w.id, w]));

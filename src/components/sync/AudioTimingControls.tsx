@@ -9,6 +9,8 @@ interface AudioTimingControlsProps {
   silenceThresholdSec: number;
   silenceMode: "fade" | "hold";
   volume: number;
+  fadeInSec: number;
+  fadeOutSec: number;
   selectedCount: number;
   highlighterColor: string;
   isSaving: boolean;
@@ -18,6 +20,8 @@ interface AudioTimingControlsProps {
   onChangeSilenceThresholdSec: (val: number) => void;
   onChangeSilenceMode: (mode: "fade" | "hold") => void;
   onChangeVolume: (val: number) => void;
+  onChangeFadeInSec: (val: number) => void;
+  onChangeFadeOutSec: (val: number) => void;
   onApplyTimingsOnly: () => void;
   onLaunchCaptures: () => void;
 }
@@ -28,6 +32,8 @@ export function AudioTimingControls({
   silenceThresholdSec,
   silenceMode,
   volume,
+  fadeInSec,
+  fadeOutSec,
   selectedCount,
   highlighterColor,
   isSaving,
@@ -37,6 +43,8 @@ export function AudioTimingControls({
   onChangeSilenceThresholdSec,
   onChangeSilenceMode,
   onChangeVolume,
+  onChangeFadeInSec,
+  onChangeFadeOutSec,
   onApplyTimingsOnly,
   onLaunchCaptures,
 }: AudioTimingControlsProps) {
@@ -132,22 +140,56 @@ export function AudioTimingControls({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#efe9de]/[0.08] pt-4">
-        <label className="flex items-center gap-2 text-xs text-[#aaa398]">
-          <Volume2 className="h-4 w-4 text-[#8a847a]" strokeWidth={1.5} />
-          <span>Volume musique</span>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.05}
-            value={volume}
-            onChange={(e) => onChangeVolume(parseFloat(e.target.value))}
-            className="w-24"
-          />
-          <span className="w-10 font-mono tabular-nums text-[#efe9de]">
-            {Math.round(volume * 100)} %
-          </span>
-        </label>
+        <div className="flex flex-wrap items-center gap-5">
+          <label className="flex items-center gap-2 text-xs text-[#aaa398]">
+            <Volume2 className="h-4 w-4 text-[#8a847a]" strokeWidth={1.5} />
+            <span>Volume</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={volume}
+              onChange={(e) => onChangeVolume(parseFloat(e.target.value))}
+              className="w-20"
+            />
+            <span className="w-11 whitespace-nowrap font-mono tabular-nums text-[#efe9de]">
+              {Math.round(volume * 100)}%
+            </span>
+          </label>
+
+          <label className="flex items-center gap-2 text-xs text-[#aaa398]">
+            <span className="whitespace-nowrap">Fondu entrée</span>
+            <input
+              type="range"
+              min={0}
+              max={1.5}
+              step={0.05}
+              value={fadeInSec}
+              onChange={(e) => onChangeFadeInSec(parseFloat(e.target.value))}
+              className="w-16"
+            />
+            <span className="w-11 whitespace-nowrap font-mono tabular-nums text-[#efe9de]">
+              {fadeInSec.toFixed(2)}s
+            </span>
+          </label>
+
+          <label className="flex items-center gap-2 text-xs text-[#aaa398]">
+            <span className="whitespace-nowrap">Fondu sortie</span>
+            <input
+              type="range"
+              min={0}
+              max={2.0}
+              step={0.05}
+              value={fadeOutSec}
+              onChange={(e) => onChangeFadeOutSec(parseFloat(e.target.value))}
+              className="w-16"
+            />
+            <span className="w-11 whitespace-nowrap font-mono tabular-nums text-[#efe9de]">
+              {fadeOutSec.toFixed(2)}s
+            </span>
+          </label>
+        </div>
 
         <div className="flex items-center gap-2">
           <button

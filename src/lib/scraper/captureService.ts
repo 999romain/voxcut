@@ -7,13 +7,13 @@ import {
 } from "@/lib/security/httpGuards";
 import type { WordBoundingBox } from "@/types/project";
 import { cleanPopupsAndOverlays } from "./popupCleaner";
-import { locateAndCenterWord } from "./domLocator";
+import { locateAndCenterWord, remeasureLocatedWord } from "./domLocator";
 import { captureQueue } from "./queue";
 import { searchArticlesForWord, type SearchCandidate } from "./search";
 import { slugifyWord } from "./tokenizer";
 
-export const CAPTURE_VIEWPORT = { width: 1440, height: 810 };
-export const CAPTURE_DPR = 3;
+export const CAPTURE_VIEWPORT = { width: 1440, height: 1080 };
+export const CAPTURE_DPR = 2.5;
 
 const AD_AND_TRACKER_PATTERNS = [
   "doubleclick.net",
@@ -122,6 +122,7 @@ async function createCleanContext(
   const context = await browser.newContext({
     viewport: CAPTURE_VIEWPORT,
     deviceScaleFactor: CAPTURE_DPR,
+    colorScheme: "light",
     locale: lang === "fr" ? "fr-FR" : "en-US",
     timezoneId: lang === "fr" ? "Europe/Paris" : "America/New_York",
     userAgent:
@@ -282,13 +283,33 @@ export async function captureWordFromWeb(
         const thumbnailPath = path.join(outputDir, thumbnailFilename);
         const metadataPath = path.join(outputDir, metadataFilename);
 
-        // Lossless 3x Retina PNG (4320x2430) for razor-sharp typography under 3x match-cut zoom
+        // Lossless HiDPI PNG (3600x2700) for razor-sharp typography in both 16:9 and 9:16 TikTok framing
         await page.screenshot({
           path: imagePath,
           type: "png",
           fullPage: false,
           animations: "disabled",
         });
+
+        // Verify no late ad/font layout shift or delayed overlay covered the word during screenshot
+        const postShotBbox = await remeasureLocatedWord(page, CAPTURE_DPR);
+        if (!postShotBbox) {
+          lastError = `Overlay tardif ou décalage sur ${candidate.domain}`;
+          continue;
+        }
+        if (
+          Math.abs(postShotBbox.x - located.bbox.x) > 3 ||
+          Math.abs(postShotBbox.y - located.bbox.y) > 3 ||
+          Math.abs(postShotBbox.height - located.bbox.height) > 3
+        ) {
+          located.bbox = postShotBbox;
+          await page.screenshot({
+            path: imagePath,
+            type: "png",
+            fullPage: false,
+            animations: "disabled",
+          });
+        }
 
         // Fast lightweight cropped thumbnail centered on the word for snappy Filmstrip rendering
         const thumbW = Math.min(460, CAPTURE_VIEWPORT.width);

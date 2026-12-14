@@ -56,6 +56,43 @@ export function extractTrackQueryFromFilename(filename?: string): string {
     .trim();
 }
 
+/**
+ * Splits a music filename like "RnBoi - J'assume (Clip Officiel).mp3" or
+ * "SpotiDownloader.com - Cléopâtre - Tiakola.mp3" into clean { artist, trackTitle }.
+ */
+export function parseArtistAndTitleFromFilename(filename?: string): {
+  artist: string;
+  trackTitle: string;
+} {
+  if (!filename) return { artist: "", trackTitle: "" };
+  const cleaned = filename
+    .replace(/\.[^.]+$/, "")
+    .replace(
+      /^(spotidownloader\.com|spotifydown\.com|y2mate\.com|ytmp3|savemp3|soundcloud|mp3juices)\s*[-–—|:]\s*/i,
+      ""
+    )
+    .replace(/\((official|clip|audio|video|lyrics?|paroles?|visualizer|hd|hq|feat\.?[^)]*|ft\.?[^)]*)[^)]*\)/gi, "")
+    .replace(/\[(official|clip|audio|video|lyrics?|paroles?|visualizer|hd|hq)[^\]]*\]/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const parts = cleaned
+    .split(/\s+[-–—|]\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (parts.length >= 2) {
+    return {
+      artist: parts[0].slice(0, 80),
+      trackTitle: parts.slice(1).join(" — ").slice(0, 120),
+    };
+  }
+  return {
+    artist: "",
+    trackTitle: cleaned.slice(0, 120),
+  };
+}
+
 interface ParsedLrcLine {
   startSec: number;
   text: string;

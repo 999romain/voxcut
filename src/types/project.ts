@@ -8,6 +8,19 @@ export type TokenMode = "smart" | "words" | "lines";
 
 export type AnimationStyle = "varied" | "smooth" | "stop-motion" | "classic";
 
+export type TransitionStyle = "cut" | "flash" | "punch" | "shake" | "whip";
+
+export type ExportQuality = "draft" | "hd";
+
+export type PaperLook = "original" | "bw-editorial" | "archive" | "night";
+
+export interface IntroTitleConfig {
+  enabled: boolean;
+  artist: string;
+  trackTitle: string;
+  showTopCredit: boolean;
+}
+
 export type WordCaptureStatus =
   | "pending"
   | "searching"
@@ -107,6 +120,10 @@ export interface AudioTrackConfig {
   silenceThresholdSec?: number;
   /** Audio track volume (0..1) */
   volume: number;
+  /** Smooth fade-in at the start of the clip in seconds (0 - 2s) for clean TikTok loops */
+  fadeInSec?: number;
+  /** Smooth fade-out at the end of the clip in seconds (0 - 2.5s) for clean TikTok loops */
+  fadeOutSec?: number;
 }
 
 export interface SyncedWordItem {
@@ -146,17 +163,27 @@ export interface ProjectSettings {
   cameraIntensity: number;
   /** Camera & highlighter choreography preset */
   animationStyle?: AnimationStyle;
+  /** Short cut-entry visual transition between press shots */
+  transitionStyle?: TransitionStyle;
   tokenMode: TokenMode;
   /** Optional editorial theme (e.g. "société économie") to keep press captures cohesive */
   editorialTheme?: string;
   /** Automatically split a multi-word group on its exact timestamps if no verbatim capture is found */
   autoSplitOnFail?: boolean;
+  /** Color grading / paper treatment applied to press cutouts while keeping Stabilo highlight vivid */
+  paperLook?: PaperLook;
+  /** In 9:16 vertical mode, place focal point slightly higher (44%) to clear TikTok's bottom caption zone */
+  tiktokFraming?: boolean;
+  /** Optional editorial title card during instrumental intros + subtle top track credit */
+  introTitle?: IntroTitleConfig;
 }
 
 export interface RenderJob {
   status: "idle" | "bundling" | "rendering" | "done" | "error";
   progress: number;
+  quality?: ExportQuality;
   outputFilename?: string;
+  downloadName?: string;
   outputUrl?: string;
   error?: string;
   startedAt?: string;
@@ -209,6 +236,8 @@ export type MatchCutCompositionProps = {
   assetBaseUrl?: string;
   /** Optional focal crosshair overlay for alignment debugging in Studio */
   showCrosshair?: boolean;
+  /** Preview-only TikTok 9:16 safe-zone overlay (never enabled during MP4 render) */
+  showTiktokSafeZone?: boolean;
 };
 
 export const VIDEO_FPS = 60;
@@ -248,9 +277,12 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   showSourceBadge: true,
   cameraIntensity: 0.75,
   animationStyle: "varied",
+  transitionStyle: "flash",
   tokenMode: "smart",
   editorialTheme: "",
   autoSplitOnFail: true,
+  paperLook: "original",
+  tiktokFraming: true,
 };
 
 export function getProjectFps(

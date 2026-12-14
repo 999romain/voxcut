@@ -11,6 +11,7 @@ import {
 } from "remotion";
 import type {
   AnimationStyle,
+  PaperLook,
   ProjectSettings,
   WordCapture,
 } from "@/types/project";
@@ -85,6 +86,19 @@ function pickChoreography(
   return { motion, highlight };
 }
 
+function getPaperFilter(look: PaperLook | undefined): string | undefined {
+  switch (look) {
+    case "bw-editorial":
+      return "grayscale(1) contrast(1.22) brightness(1.04)";
+    case "archive":
+      return "sepia(0.34) contrast(1.06) brightness(0.96) saturate(0.82)";
+    case "night":
+      return "invert(0.92) hue-rotate(180deg) contrast(1.1) brightness(0.88)";
+    default:
+      return undefined;
+  }
+}
+
 function resolveAssetUrl(url: string, assetBaseUrl?: string): string {
   if (!url) return "";
   if (/^https?:\/\//i.test(url) || url.startsWith("data:")) {
@@ -147,26 +161,52 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
   const wordCenterX = bbox.x + bbox.width / 2;
   const wordCenterY = bbox.y + bbox.height / 2;
 
-  // Match-cut focal point on output canvas (50%, 50% + user fine-tuning)
+  // Match-cut focal point on output canvas (44% vertically in 9:16 TikTok framing so lyrics clear bottom captions)
   const framing = capture.framing;
+  const isVertical = canvasH > canvasW;
+  const baseFocalYRatio =
+    isVertical && settings.tiktokFraming !== false ? 0.44 : 0.5;
   const focalX = canvasW * (0.5 + (framing.offsetX || 0) / 100);
-  const focalY = canvasH * (0.5 + (framing.offsetY || 0) / 100);
+  const focalY = canvasH * (baseFocalYRatio + (framing.offsetY || 0) / 100);
+  const paperLook = settings.paperLook ?? "original";
+  const paperFilter = getPaperFilter(paperLook);
+  const highlightBlendMode = paperLook === "night" ? "screen" : "multiply";
 
   // Adaptive editorial zoom so every word has balanced visual presence across cuts
   const minCanvasDim = Math.min(canvasW, canvasH);
   const scaleByHeight = (minCanvasDim * 0.068) / Math.max(14, bbox.height);
-  const scaleByWidth = (canvasW * 0.56) / Math.max(36, bbox.width);
+  const scaleByWidth = (canvasW * 0.62) / Math.max(36, bbox.width);
+  const maxReadableScale = Math.min(
+    3.15,
+    (canvasW * 0.86) / Math.max(36, bbox.width)
+  );
+  // In 9:16 vertical TikTok mode, gently raise the floor so tall canvas stays filled whenever the phrase still fits horizontally
+  const verticalCoverFloor = isVertical
+    ? Math.min(maxReadableScale, (canvasH / Math.max(400, imgH)) * 1.02)
+    : 1.35;
   const autoBaseScale = Math.max(
     1.35,
-    Math.min(3.15, Math.min(scaleByHeight, scaleByWidth))
+    Math.min(
+      3.15,
+      Math.max(Math.min(scaleByHeight, scaleByWidth), verticalCoverFloor)
+    )
   );
   const baseScale = autoBaseScale * (framing.zoom || 1);
 
-  // Bake `baseScale` directly into CSS layout dimensions so Chromium samples full 3x retina pixels
+  // Bake `baseScale` directly into CSS layout dimensions so Chromium samples full HiDPI pixels
   const layoutW = imgW * baseScale;
   const layoutH = imgH * baseScale;
   const layoutCenterX = wordCenterX * baseScale;
   const layoutCenterY = wordCenterY * baseScale;
+  const paperLeft = focalX - layoutCenterX;
+  const paperTop = focalY - layoutCenterY;
+  // Detect if an edge-near headline (e.g. top-of-page <h1>) leaves any canvas edge exposed
+  const edgeMargin = 80;
+  const needsPaperBackdrop =
+    paperLeft > -edgeMargin ||
+    paperTop > -edgeMargin ||
+    paperLeft + layoutW < canvasW + edgeMargin ||
+    paperTop + layoutH < canvasH + edgeMargin;
 
   // Pick varied choreography so consecutive cuts feel fresh and handcrafted
   const { motion, highlight } = pickChoreography(
@@ -442,15 +482,62 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
         })
       : 1;
 
-  // Tactile paper flash only on punchy cuts (push-in / snap-tilt) for natural variety
-  const flashFrames = Math.max(2, Math.round(fps * 0.05));
-  const cutFlashOpacity =
-    motion === "push-in" || motion === "snap-tilt"
-      ? interpolate(frame, [0, flashFrames], [0.13, 0], {
-          extrapolateLeft: "clamp",
-          extrapolateRight: "clamp",
-        })
-      : 0;
+  // Short cut-entry TikTok transition effect (FPS-aware for 30 & 60 fps, deterministic)
+  const transitionStyle = settings.transitionStyle ?? "flash";
+  let transScale = 1;
+  let transX = 0;
+  let transY = 0;
+  let transRotZ = 0;
+  let cutFlashOpacity = 0;
+
+  if (transitionStyle === "flash") {
+    const flashFrames = Math.max(2, Math.round(fps * 0.075));
+    cutFlashOpacity = interpolate(frame, [0, flashFrames], [0.34, 0], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+      easing: Easing.out(Easing.cubic),
+    });
+  } else if (transitionStyle === "punch") {
+    const punchSpring = spring({
+      fps,
+      frame,
+      config: { damping: 14, stiffness: 260, mass: 0.55 },
+    });
+    transScale = interpolate(punchSpring, [0, 1], [1.18, 1]);
+    const flashFrames = Math.max(2, Math.round(fps * 0.06));
+    cutFlashOpacity = interpolate(frame, [0, flashFrames], [0.18, 0], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    });
+  } else if (transitionStyle === "shake") {
+    const shakeFrames = Math.max(4, Math.round(fps * 0.18));
+    const decay = interpolate(frame, [0, shakeFrames], [1, 0], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+      easing: Easing.out(Easing.cubic),
+    });
+    const t = (frame / fps) * 60;
+    transX = Math.sin(t * 2.4 + clipIndex * 1.7) * 26 * decay;
+    transY = Math.cos(t * 3.1 + clipIndex * 2.3) * 18 * decay;
+    transRotZ = Math.sin(t * 2.8 + clipIndex) * 2.2 * decay;
+    transScale = 1 + 0.05 * decay;
+  } else if (transitionStyle === "whip") {
+    const whipFrames = Math.max(4, Math.round(fps * 0.14));
+    const whipProgress = interpolate(frame, [0, whipFrames], [0, 1], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+      easing: Easing.bezier(0.16, 1, 0.3, 1),
+    });
+    const whipDir = clipIndex % 2 === 0 ? 1 : -1;
+    transX = (1 - whipProgress) * whipDir * 150;
+    transRotZ = (1 - whipProgress) * whipDir * -1.4;
+    cutFlashOpacity = (1 - whipProgress) * 0.1;
+  }
+
+  const finalScale = deltaScale * transScale;
+  const finalTranslateX = translateX + transX;
+  const finalTranslateY = translateY + transY;
+  const finalRotateZ = rotateZ + transRotZ;
 
   // Smooth fade-out into dark archival grain when followed by a real vocal silence / outro
   const sequenceOpacity =
@@ -497,6 +584,24 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
       )}
 
       {/* 3D Perspective Stage */}
+      {/* Seamless blurred paper extension when an edge-near headline (e.g. top <h1>) doesn't cover all 4 edges */}
+      {needsPaperBackdrop && (
+        <AbsoluteFill style={{ overflow: "hidden", pointerEvents: "none" }}>
+          <Img
+            src={imgSrc}
+            style={{
+              width: "100%",
+              height: "100%",
+              objectFit: "cover",
+              transform: "scale(1.14)",
+              filter: [paperFilter, "blur(24px)", "brightness(0.94)"]
+                .filter(Boolean)
+                .join(" "),
+            }}
+          />
+        </AbsoluteFill>
+      )}
+
       <div
         style={{
           position: "absolute",
@@ -511,10 +616,10 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
             position: "absolute",
             width: layoutW,
             height: layoutH,
-            left: focalX - layoutCenterX,
-            top: focalY - layoutCenterY,
+            left: paperLeft,
+            top: paperTop,
             transformOrigin: `${layoutCenterX}px ${layoutCenterY}px`,
-            transform: `translate3d(${translateX}px, ${translateY}px, 0) scale(${deltaScale}) rotateX(${rotateX}deg) rotateY(${rotateY}deg) rotateZ(${rotateZ}deg)`,
+            transform: `translate3d(${finalTranslateX}px, ${finalTranslateY}px, 0) scale(${finalScale}) rotateX(${rotateX}deg) rotateY(${rotateY}deg) rotateZ(${finalRotateZ}deg)`,
           }}
         >
           {/* Ultra-Sharp HiDPI Captured Article Screenshot */}
@@ -524,6 +629,7 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
               width: layoutW,
               height: layoutH,
               display: "block",
+              filter: paperFilter,
             }}
           />
 
@@ -541,7 +647,7 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
                   : `rotate(${markerSkew}deg)`,
               transformOrigin:
                 highlight === "ink-stamp" ? "center center" : "left center",
-              mixBlendMode: "multiply",
+              mixBlendMode: highlightBlendMode,
               pointerEvents: "none",
               clipPath:
                 highlight === "ink-stamp"
@@ -559,7 +665,11 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
               <path
                 d="M 2.2 3.5 C 24 1.8, 74 2.4, 98.8 1.5 L 97.2 29.8 C 72 30.8, 28 29.4, 0.8 30.2 Z"
                 fill={settings.highlighterColor}
-                fillOpacity={settings.highlighterOpacity}
+                fillOpacity={
+                  paperLook === "night"
+                    ? Math.min(0.68, settings.highlighterOpacity * 0.82)
+                    : settings.highlighterOpacity
+                }
               />
               <path
                 d="M 1.5 6.2 C 30 5.0, 70 5.5, 98.2 4.6 L 97.6 26.8 C 68 27.6, 30 26.6, 1.2 27.4 Z"
@@ -580,7 +690,7 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
                 height: Math.max(4, hlH * 0.11),
                 transform: `rotate(${markerSkew * 0.6}deg)`,
                 transformOrigin: "left center",
-                mixBlendMode: "multiply",
+                mixBlendMode: highlightBlendMode,
                 pointerEvents: "none",
                 clipPath: `inset(0 ${(1 - secondPassProgress) * 100}% 0 0)`,
               }}
@@ -627,8 +737,13 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
         <div
           style={{
             position: "absolute",
-            bottom: canvasH > canvasW ? 96 : 42,
-            left: canvasH > canvasW ? 44 : 52,
+            bottom:
+              isVertical && settings.tiktokFraming !== false
+                ? 480
+                : isVertical
+                  ? 96
+                  : 42,
+            left: isVertical ? 44 : 52,
             display: "flex",
             alignItems: "center",
             gap: 10,
@@ -670,7 +785,7 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
               position: "absolute",
               left: 0,
               right: 0,
-              top: "50%",
+              top: `${baseFocalYRatio * 100}%`,
               height: 1,
               backgroundColor: "rgba(255, 82, 168, 0.45)",
             }}
@@ -689,7 +804,7 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
             style={{
               position: "absolute",
               left: "50%",
-              top: "50%",
+              top: `${baseFocalYRatio * 100}%`,
               width: 28,
               height: 28,
               transform: "translate(-50%, -50%)",

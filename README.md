@@ -49,21 +49,23 @@
 - **Mini IA de découpage éditorial lisible :**
   - Regroupe les mots en séquences naturelles de **2 à 4 mots (~1 s à 1,7 s/plan)** pour éviter tout clignotement illisible, conserve les expressions idiomatiques (*« l'appât du gain »*, *« monde d'aujourd'hui »*), infère un **Thème presse** cohérent et génère les requêtes de recherche.
   - Fonctionne en local sans clé (`local-ai`) ou via `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENAI_API_KEY`.
-- **Gestion précise des vides & barre de suivi en direct :**
-  - Bandeau de paroles synchronisé avec la tête de lecture directement sous le Player Remotion (le mot chanté s'allume en direct).
-  - Respiration visuelle en **fondu noir texturé** (ou maintien du plan) pendant les intros/pauses/outros, **décalage global (`±250ms`)** et **anticipation Stabilo (`-120ms`)** ajustables en temps réel.
+- **Gestion précise des vides, Caleur au clavier & barre de suivi en direct :**
+  - Bandeau de paroles synchronisé avec la tête de lecture directement sous le Player Remotion (le mot chanté s'allume en direct) + navigation clavier `← / →` entre les plans.
+  - Mode **Caler au clavier (`Tap-to-Sync`)** dans l'onglet *Paroles et synchro* : appuie sur `Espace` au fil de la musique (`P` pour les pauses, `⌫` pour annuler) pour caler à la frame près même les couplets rapides.
+  - Respiration visuelle en **fondu sombre texturé** (ou maintien du plan) pendant les intros/pauses/outros, **carton titre éditorial (`Artiste / Titre`)** dès la frame `0` pendant les intros instrumentales, **fondu audio entrée / sortie** (boucle TikTok propre), **décalage global (`±250ms`)** et **anticipation trait (`-120ms`)** ajustables en temps réel.
 
 ### 3. Scraping Presse HD & Auto-Split Playwright
-- Recherche multi-sources sans clé API (**Bing News RSS**, **DuckDuckGo HTML**, **Wikipédia** filtré + **Serper.dev** optionnel) guidée par le thème éditorial, avec protection anti-SSRF (blocage `file://`, loopback, IP privées et résolution DNS).
-- Suppression automatique des bannières cookies/CMP (*Didomi, OneTrust, Quantcast, Cookiebot, Axeptio*, iframes) et overlays fixes dans un contexte Chromium sandboxé.
-- Repérage exact via `TreeWalker` + `Range.getBoundingClientRect()` : exige la **phrase complète sur une seule ligne**, vérifie la visibilité sur toute la chaîne d'ancêtres (exclut carrousels, `<figure>`, `sr-only`) et sonde 3 points via `elementsFromPoint()` pour garantir qu'aucune photo ne masque le texte.
-- Capture master `1440×810` à **`deviceScaleFactor: 3`** (`4320×2430` PNG sans perte) + mini-vignette JPEG (~20 Ko).
+- Recherche multi-sources sans clé API (**Bing News RSS**, **DuckDuckGo HTML**, **Wikipédia** filtré + **Serper.dev** optionnel) guidée par le thème éditorial, avec protection anti-SSRF (blocage `file://`, loopback, IP privées et résolution DNS) et exclusion des sites cassés/paywall agressifs (dont `letelegramme.fr`).
+- Suppression automatique des bannières cookies/CMP (*Didomi, OneTrust, Quantcast, Cookiebot, Axeptio*, iframes) et overlays fixes dans un contexte Chromium sandboxé forcé en mode clair (`colorScheme: "light"`).
+- Repérage exact via `TreeWalker` + `Range.getBoundingClientRect()` : exige la **phrase complète sur une seule ligne**, vérifie la visibilité sur toute la chaîne d'ancêtres (exclut carrousels, `<figure>`, `sr-only`, méga-menus/paywalls), sonde 3 points via `elementsFromPoint()`, puis **re-vérifie la stabilité juste après `page.screenshot()`** pour éviter tout décalage dû à une pub ou un overlay tardif.
+- Capture master `1440×1080` à **`deviceScaleFactor: 2.5`** (`3600×2700` PNG sans perte, adapté autant au `16:9` qu'au `9:16` TikTok) + mini-vignette JPEG (~20 Ko).
 - **Auto-Split intelligent & carte typographique de secours transparente :** redécoupe uniquement les longues phrases introuvables (`≥ 4 mots` ou `≥ 1,55 s`) sur leurs timestamps exacts ; si aucun article web ne contient l'expression (argot/contractions), génère une carte typographique locale marquée `isSyntheticFallback: true` (le badge de crédit presse est automatiquement masqué sur ces plans pour ne jamais afficher de fausse source).
 
-### 4. Moteur Vidéo Programmatique Remotion (`30 / 60 fps` accéléré GPU)
-- Verrouillage mathématique **Match-Cut** : chaque mot/groupe surligné reste aligné au pixel près au centre focal d'un plan à l'autre.
-- **6 chorégraphies caméra variées** (`push-in`, `pull-back`, `pan-glide`, `snap-tilt`, `depth-sweep`, `stop-motion` 15 fps) + **3 styles de Stabilo organiques** (`chisel-sweep`, `double-pass`, `ink-stamp`) pour ne jamais répéter la même animation, avec sélecteur de style (`Variée / Cinéma doux / Stop-Motion / Classique`) et grain papier GPU 12 fps.
-- Prévisualisation temps réel via `@remotion/player`, presets rapides (**Documentaire / Dynamique / Sobre**), ajustements de cadrage par plan et **export MP4 H.264 haute vitesse (`30 fps` ou `60 fps`, `yuv420p`)** via `@remotion/renderer` avec compositing **GPU ANGLE/Metal**, encodage matériel **Apple VideoToolbox** (`hardwareAcceleration: "if-possible"`), capture de frames `jpegQuality: 95` et réutilisation du navigateur headless.
+### 4. Moteur Vidéo Programmatique Remotion & Pack TikTok (`30 / 60 fps` accéléré GPU)
+- Verrouillage mathématique **Match-Cut** : chaque mot/groupe surligné reste aligné au pixel près au point focal d'un plan à l'autre, avec **cadrage haut TikTok (`44 %`)**, calque **Zone TikTok** (aperçu uniquement) et fond papier flouté sans bande noire sur les titres en bord de page.
+- **4 rendus papier en temps réel** (`Original`, **`N&B + Stabilo`** où seul le trait reste en couleur vive, `Archive journal`, `Nuit / Négatif`) et **5 transitions entre plans** (`Coupe`, `Flash`, `Punch`, `Secousse`, `Glissé`).
+- **6 chorégraphies caméra variées** (`push-in`, `pull-back`, `pan-glide`, `snap-tilt`, `depth-sweep`, `stop-motion` 15 fps) + **3 styles de Stabilo organiques** (`chisel-sweep`, `double-pass`, `ink-stamp`) pour ne jamais répéter la même animation, avec sélecteur de style (`Variée / Cinéma doux / Stop-Motion / Fixe zoom`) et grain papier GPU 12 fps.
+- Prévisualisation temps réel via `@remotion/player`, presets rapides (**Documentaire / Dynamique / Sobre**), ajustements de cadrage par plan et **export MP4 H.264 haute vitesse** via `@remotion/renderer` (GPU ANGLE/Metal + Apple VideoToolbox) : choix **`720p` brouillon rapide (`30 fps`)** ou **`HD 1080p` (`30/60 fps`)**, nom de fichier propre (`Artiste - Titre (9x16 1080p).mp4`) et bouton **Révéler dans le Finder** (prêt pour AirDrop sur macOS).
 
 ---
 
@@ -159,10 +161,10 @@ voxcut/
     │   ├── security/           # Gardes anti-SSRF (DNS + IP privées), anti-CSRF & tests
     │   ├── storage/            # Stockage JSON atomique avec verrou par projet & suppression
     │   └── validation/         # Schémas Zod unifiés (BPM 45–160, syncedWords) & tests
-    ├── remotion/               # Compositions vidéo React (WordHighlightSequence, MatchCutComposition)
+    ├── remotion/               # Compositions vidéo React (WordHighlightSequence, MatchCutComposition, IntroTitleCard, TiktokSafeZoneOverlay)
     ├── components/
     │   ├── studio/             # Sous-composants du Studio (Header, Sidebar, CueBar, ActivityLog)
-    │   ├── sync/               # Sous-composants de l'éditeur Sync (LRCLIB, Row, TimingControls)
+    │   ├── sync/               # Sous-composants Sync (LRCLIB, Row, TimingControls, TapToSyncPanel)
     │   └── *.tsx               # Orchestrateurs Studio, Player, WaveSurfer, Filmstrip, Inspector
     └── app/                    # Pages Next.js App Router et routes API sécurisées
 ```

@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Crosshair,
+  Eye,
   Layers,
   Loader2,
   Monitor,
@@ -19,10 +20,13 @@ import {
 import {
   HIGHLIGHTER_PRESETS,
   type AnimationStyle,
+  type IntroTitleConfig,
+  type PaperLook,
   type ProjectData,
   type ProjectMode,
   type ProjectSettings,
   type TokenMode,
+  type TransitionStyle,
   type VideoFps,
 } from "@/types/project";
 import { AudioTrimmerPanel } from "../AudioTrimmerPanel";
@@ -49,8 +53,10 @@ interface StudioSidebarProps {
   currentPreset: VisualPreset | null;
   showAdvancedSidebar: boolean;
   showCrosshair: boolean;
+  showTiktokSafeZone: boolean;
   onToggleAdvanced: () => void;
   onToggleCrosshair: () => void;
+  onToggleTiktokSafeZone: () => void;
   onGenerate: () => void;
   onUpdateSettings: (patch: Partial<ProjectSettings>) => void;
   onApplyPreset: (preset: VisualPreset) => void;
@@ -76,14 +82,31 @@ export function StudioSidebar({
   currentPreset,
   showAdvancedSidebar,
   showCrosshair,
+  showTiktokSafeZone,
   onToggleAdvanced,
   onToggleCrosshair,
+  onToggleTiktokSafeZone,
   onGenerate,
   onUpdateSettings,
   onApplyPreset,
   onAudioUploaded,
   onAudioProjectUpdated,
 }: StudioSidebarProps) {
+  const introTitle: IntroTitleConfig = settings.introTitle ?? {
+    enabled: false,
+    artist: "",
+    trackTitle: "",
+    showTopCredit: false,
+  };
+
+  const updateIntroTitle = (patch: Partial<IntroTitleConfig>) => {
+    onUpdateSettings({
+      introTitle: {
+        ...introTitle,
+        ...patch,
+      },
+    });
+  };
   return (
     <aside className="flex flex-col gap-6 border-b border-[#efe9de]/[0.08] bg-[#12110f] p-4 lg:border-b-0 lg:border-r lg:p-5">
       {/* Section 1: Source */}
@@ -243,6 +266,100 @@ export function StudioSidebar({
               <Smartphone className="h-4 w-4" strokeWidth={1.5} />
               9:16 Vertical
             </button>
+          </div>
+
+          {settings.format === "9:16" && (
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={onToggleTiktokSafeZone}
+                className={`flex h-8 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs transition-colors duration-150 ${
+                  showTiktokSafeZone
+                    ? "border-[#e5484d]/50 bg-[#e5484d]/15 text-[#efe9de]"
+                    : "border-[#efe9de]/[0.08] bg-[#1c1a18] text-[#8a847a] hover:text-[#aaa398]"
+                }`}
+              >
+                <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} />
+                Zone TikTok
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateSettings({
+                    tiktokFraming: settings.tiktokFraming === false,
+                  })
+                }
+                title="Place le mot surligné légèrement plus haut pour dégager la légende TikTok"
+                className={`flex h-8 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs transition-colors duration-150 ${
+                  settings.tiktokFraming !== false
+                    ? "border-[#efe9de]/[0.2] bg-[#262421] text-[#efe9de]"
+                    : "border-[#efe9de]/[0.08] bg-[#1c1a18] text-[#8a847a] hover:text-[#aaa398]"
+                }`}
+              >
+                Cadrage haut TikTok
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Paper Look */}
+        <div>
+          <span className="mb-2 block text-xs text-[#aaa398]">
+            Rendu papier
+          </span>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { id: "original", label: "Original" },
+                { id: "bw-editorial", label: "N&B + Stabilo" },
+                { id: "archive", label: "Archive journal" },
+                { id: "night", label: "Nuit / Négatif" },
+              ] as { id: PaperLook; label: string }[]
+            ).map((look) => (
+              <button
+                key={look.id}
+                type="button"
+                onClick={() => onUpdateSettings({ paperLook: look.id })}
+                className={`h-8 rounded-lg border text-xs font-medium transition-colors duration-150 ${
+                  (settings.paperLook ?? "original") === look.id
+                    ? "border-[#efe9de]/[0.24] bg-[#262421] text-[#efe9de]"
+                    : "border-[#efe9de]/[0.08] bg-[#1c1a18] text-[#aaa398] hover:border-[#efe9de]/[0.16] hover:text-[#efe9de]"
+                }`}
+              >
+                {look.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Cut Transitions */}
+        <div>
+          <span className="mb-2 block text-xs text-[#aaa398]">
+            Transition entre plans
+          </span>
+          <div className="grid grid-cols-5 gap-1 rounded-lg border border-[#efe9de]/[0.08] bg-[#1c1a18] p-1">
+            {(
+              [
+                { id: "cut", label: "Coupe" },
+                { id: "flash", label: "Flash" },
+                { id: "punch", label: "Punch" },
+                { id: "shake", label: "Secousse" },
+                { id: "whip", label: "Glissé" },
+              ] as { id: TransitionStyle; label: string }[]
+            ).map((tr) => (
+              <button
+                key={tr.id}
+                type="button"
+                onClick={() => onUpdateSettings({ transitionStyle: tr.id })}
+                className={`h-7 rounded-md text-[11px] font-medium transition-colors duration-150 ${
+                  (settings.transitionStyle ?? "flash") === tr.id
+                    ? "bg-[#262421] text-[#efe9de]"
+                    : "text-[#8a847a] hover:text-[#aaa398]"
+                }`}
+              >
+                {tr.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -549,6 +666,59 @@ export function StudioSidebar({
                   />
                   Repère centre
                 </button>
+              </div>
+
+              {/* Intro Title Card & Top Credit */}
+              <div className="space-y-2.5 border-t border-[#efe9de]/[0.08] pt-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-[#efe9de]">
+                    Carton titre (intro instru)
+                  </span>
+                  <label className="flex cursor-pointer items-center gap-1.5 text-xs text-[#aaa398]">
+                    <input
+                      type="checkbox"
+                      checked={introTitle.enabled}
+                      onChange={(e) =>
+                        updateIntroTitle({ enabled: e.target.checked })
+                      }
+                      className="h-3.5 w-3.5 rounded accent-[#efe9de]"
+                    />
+                    Activer
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={introTitle.artist}
+                    onChange={(e) =>
+                      updateIntroTitle({ artist: e.target.value })
+                    }
+                    placeholder="Artiste"
+                    className="h-8 rounded-lg border border-[#efe9de]/[0.08] bg-[#12110f] px-2.5 text-xs text-[#efe9de] placeholder-[#8a847a] outline-none focus:border-[#efe9de]/[0.24]"
+                  />
+                  <input
+                    type="text"
+                    value={introTitle.trackTitle}
+                    onChange={(e) =>
+                      updateIntroTitle({ trackTitle: e.target.value })
+                    }
+                    placeholder="Titre du morceau"
+                    className="h-8 rounded-lg border border-[#efe9de]/[0.08] bg-[#12110f] px-2.5 text-xs text-[#efe9de] placeholder-[#8a847a] outline-none focus:border-[#efe9de]/[0.24]"
+                  />
+                </div>
+
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-[#aaa398]">
+                  <input
+                    type="checkbox"
+                    checked={introTitle.showTopCredit}
+                    onChange={(e) =>
+                      updateIntroTitle({ showTopCredit: e.target.checked })
+                    }
+                    className="h-3.5 w-3.5 rounded accent-[#efe9de]"
+                  />
+                  Afficher le crédit discret en haut de la vidéo
+                </label>
               </div>
             </div>
           )}
