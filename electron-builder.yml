@@ -1,0 +1,55 @@
+appId: com.999romain.voxcut
+productName: VoxCut
+copyright: Copyright © 2026 Romain Lejeune (999romain)
+npmRebuild: false
+directories:
+  output: dist
+  buildResources: build
+files:
+  - electron/**/*
+  - package.json
+  - "!node_modules/**/*"
+extraResources:
+  - from: desktop-dist/server
+    to: server
+  - from: desktop-dist/remotion-bundle
+    to: remotion-bundle
+  - from: desktop-dist/whisper
+    to: whisper
+asar: true
+mac:
+  category: public.app-category.video
+  icon: build/icon.png
+  identity: null
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  artifactName: VoxCut-${version}-${arch}.${ext}
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: VoxCut-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+linux:
+  icon: build/icon.png
+  category: AudioVideo
+  target:
+    - target: AppImage
+      arch:
+        - x64
+  artifactName: VoxCut-${version}-${arch}.${ext}
+publish:
+  provider: github
+  owner: 999romain
+  repo: voxcut

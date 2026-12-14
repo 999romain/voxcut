@@ -1,0 +1,109 @@
+name: Build & Release VoxCut Desktop
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: mac
+            artifact_pattern: |
+              dist/*.dmg
+              dist/*.zip
+          - os: windows-latest
+            platform: win
+            artifact_pattern: |
+              dist/*.exe
+          - os: ubuntu-latest
+            platform: linux
+            artifact_pattern: |
+              dist/*.AppImage
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync package.json version from git tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          npm version "$TAG_VERSION" --no-git-tag-version --allow-same-version
+
+      - name: Pre-build native whisper.cpp binary (no model bundled)
+        continue-on-error: true
+        run: npm run desktop:whisper-ci
+
+      - name: Prepare Next.js standalone & Remotion bundle
+        run: npm run desktop:prepare
+
+      - name: Build desktop installer (${{ matrix.platform }})
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --config electron-builder.yml --${{ matrix.platform }} --publish never
+
+      - name: Upload installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: voxcut-${{ matrix.platform }}
+          path: ${{ matrix.artifact_pattern }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform installers
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ## VoxCut Desktop (${{ github.ref_name }})
+
+            ### Installateurs inclus
+            - **macOS (Apple Silicon)** : `VoxCut-*.dmg` (ou `.zip`)
+            - **Windows (64-bit)** : `VoxCut-Setup-*.exe`
+            - **Linux (64-bit)** : `VoxCut-*.AppImage`
+
+            ### Notes d'installation
+            - **Navigateur requis :** VoxCut réutilise automatiquement **Google Chrome, Edge ou Brave** déjà installé sur votre ordinateur.
+            - **Mode Musique (Whisper local) :** le moteur `whisper.cpp` est embarqué ; le modèle vocal (~466 Mo) se télécharge une seule fois automatiquement au premier usage.
+            - **Mises à jour automatiques :** VoxCut vérifie automatiquement les nouvelles GitHub Releases au démarrage et vous affiche un bouton de téléchargement direct dès qu'une version plus récente sort.
+            - **macOS (application non signée Apple Developer) :** au premier lancement, si macOS indique « application endommagée » ou « développeur non identifié », ouvrez un Terminal et lancez :
+              ```bash
+              xattr -cr /Applications/VoxCut.app
+              ```
+          files: |
+            release-assets/*.dmg
+            release-assets/*.zip
+            release-assets/*.exe
+            release-assets/*.AppImage

@@ -45,10 +45,20 @@ export async function POST(
       return NextResponse.json({ ok: true, revealed: true });
     }
 
+    if (process.platform === "win32") {
+      await execFileAsync("explorer.exe", [`/select,${resolved}`]);
+      return NextResponse.json({ ok: true, revealed: true });
+    }
+
+    if (process.platform === "linux") {
+      await execFileAsync("xdg-open", [rendersDir]);
+      return NextResponse.json({ ok: true, revealed: true });
+    }
+
     return NextResponse.json(
       {
         ok: false,
-        error: "L'ouverture directe dans le Finder est disponible uniquement sur macOS.",
+        error: "Plateforme non prise en charge pour l'ouverture du dossier.",
       },
       { status: 501 }
     );

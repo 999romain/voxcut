@@ -8,12 +8,12 @@ import {
   renderMedia,
   selectComposition,
 } from "@remotion/renderer";
-import { chromium } from "playwright";
 import type {
   ExportQuality,
   MatchCutCompositionProps,
   ProjectData,
 } from "@/types/project";
+import { resolveRemotionBrowserExecutable } from "../scraper/browserResolver";
 import {
   buildRenderAssetUrl,
   getRendersDir,
@@ -34,58 +34,6 @@ const activeRenders =
 
 export function isRenderActiveInProcess(projectId: string): boolean {
   return activeRenders.has(projectId);
-}
-
-function resolveRemotionBrowser(): {
-  browserExecutable?: string;
-  chromeMode: "headless-shell" | "chrome-for-testing";
-} {
-  const platformVariants: Array<{ folder: string; binary: string }> =
-    process.platform === "darwin"
-      ? process.arch === "arm64"
-        ? [{ folder: "mac-arm64", binary: "chrome-headless-shell" }]
-        : [{ folder: "mac-x64", binary: "chrome-headless-shell" }]
-      : process.platform === "win32"
-        ? [
-            { folder: "win64", binary: "chrome-headless-shell.exe" },
-            { folder: "win32", binary: "chrome-headless-shell.exe" },
-          ]
-        : [
-            { folder: "linux64", binary: "chrome-headless-shell" },
-            { folder: "linux-arm64", binary: "chrome-headless-shell" },
-          ];
-
-  for (const variant of platformVariants) {
-    const remotionHeadless = path.join(
-      process.cwd(),
-      "node_modules",
-      ".remotion",
-      "chrome-headless-shell",
-      variant.folder,
-      `chrome-headless-shell-${variant.folder}`,
-      variant.binary
-    );
-    if (existsSync(remotionHeadless)) {
-      return {
-        browserExecutable: remotionHeadless,
-        chromeMode: "headless-shell",
-      };
-    }
-  }
-
-  try {
-    const pwExec = chromium.executablePath();
-    if (pwExec && existsSync(pwExec)) {
-      return {
-        browserExecutable: pwExec,
-        chromeMode: "chrome-for-testing",
-      };
-    }
-  } catch {
-    // Fallback to Remotion's default discovery
-  }
-
-  return { chromeMode: "headless-shell" };
 }
 
 async function getRemotionSourceKey(): Promise<string> {
@@ -113,6 +61,12 @@ async function getRemotionSourceKey(): Promise<string> {
 }
 
 async function getRemotionBundle(): Promise<string> {
+  // In packaged Electron desktop builds, serve the pre-built Remotion bundle directly (0s startup!)
+  const prebuiltDir = process.env.VOXCUT_REMOTION_BUNDLE_DIR?.trim();
+  if (prebuiltDir && existsSync(path.join(prebuiltDir, "index.html"))) {
+    return prebuiltDir;
+  }
+
   const sourceKey = await getRemotionSourceKey();
   if (
     globalForRemotion.__voxcutServeUrl &&
@@ -264,7 +218,7 @@ export async function startProjectMp4Render(
       };
 
       const renderStartMs = Date.now();
-      const browserOpts = resolveRemotionBrowser();
+      const browserOpts = resolveRemotionBrowserExecutable();
       const chromiumOptions =
         process.platform === "darwin" ? { gl: "angle" as const } : undefined;
 

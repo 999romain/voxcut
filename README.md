@@ -69,7 +69,24 @@
 
 ---
 
-## Prérequis
+## Télécharger l'application Desktop (macOS, Windows, Linux)
+
+Des installateurs natifs (**Electron**, sans besoin d'installer Node.js ni FFmpeg) sont construits automatiquement par GitHub Actions à chaque nouvelle release :
+
+- **macOS (Apple Silicon)** : `VoxCut-<version>-arm64.dmg`
+- **Windows (64-bit)** : `VoxCut-Setup-<version>.exe`
+- **Linux (64-bit)** : `VoxCut-<version>-x86_64.AppImage`
+
+Rendez-vous sur **[GitHub Releases](https://github.com/999romain/voxcut/releases)** pour télécharger la dernière version. L'application détecte automatiquement les nouvelles mises à jour disponibles au démarrage (et via le menu **Rechercher des mises à jour…**).
+
+> **Note macOS (application non signée Apple Developer) :** au premier lancement, si macOS bloque l'ouverture, exécutez une fois dans le Terminal :
+> ```bash
+> xattr -cr /Applications/VoxCut.app
+> ```
+
+---
+
+## Prérequis (mode développeur / depuis les sources)
 
 - **Node.js** `>= 20` (testé avec Node 22 / 26 sur macOS Apple Silicon)
 - **npm** `>= 10`

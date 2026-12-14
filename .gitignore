@@ -1,5 +1,8 @@
 node_modules/
 .next/
+.next-desktop/
+desktop-dist/
+dist/
 out/
 data/
 .env

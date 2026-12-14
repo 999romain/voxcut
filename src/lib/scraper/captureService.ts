@@ -6,6 +6,7 @@ import {
   isObviouslyUnsafeUrl,
 } from "@/lib/security/httpGuards";
 import type { WordBoundingBox } from "@/types/project";
+import { resolvePlaywrightBrowserExecutable } from "./browserResolver";
 import { cleanPopupsAndOverlays } from "./popupCleaner";
 import { locateAndCenterWord, remeasureLocatedWord } from "./domLocator";
 import { captureQueue } from "./queue";
@@ -55,9 +56,11 @@ async function getSharedBrowser(): Promise<Browser> {
       launchArgs.push("--no-sandbox", "--disable-setuid-sandbox");
     }
 
+    const executablePath = resolvePlaywrightBrowserExecutable();
     globalForBrowser.__voxcutBrowserPromise = chromium
       .launch({
         headless: true,
+        executablePath,
         args: launchArgs,
       })
       .then((browser) => {

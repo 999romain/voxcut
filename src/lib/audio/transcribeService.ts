@@ -12,6 +12,7 @@ import {
   type WhisperModel,
 } from "@remotion/install-whisper-cpp";
 import type { SyncedWordItem } from "@/types/project";
+import { getDataRoot } from "../storage/projectStore";
 import {
   alignLyricsToTimestamps,
   extractLrcExcerptPlainText,
@@ -23,7 +24,10 @@ import {
 const execFileAsync = promisify(execFile);
 
 const WHISPER_CPP_VERSION = "1.5.5";
-const WHISPER_DIR = path.join(process.cwd(), "data", "whisper.cpp");
+
+function getWhisperDir(): string {
+  return path.join(getDataRoot(), "whisper.cpp");
+}
 
 const globalForWhisper = globalThis as typeof globalThis & {
   __voxcutWhisperReadyPromise?: Promise<void>;
@@ -315,20 +319,60 @@ function getConfiguredWhisperModel(): WhisperModel {
     : "small";
 }
 
+async function seedPrebuiltWhisperBinary(whisperDir: string): Promise<boolean> {
+  const prebuiltDir = process.env.VOXCUT_WHISPER_BUNDLE_DIR?.trim();
+  if (!prebuiltDir) return false;
+  try {
+    const entries = await fs.readdir(prebuiltDir, { withFileTypes: true });
+    const binName = process.platform === "win32" ? "main.exe" : "main";
+    const hasBinary = entries.some((e) => e.isFile() && e.name === binName);
+    if (!hasBinary) return false;
+
+    await fs.mkdir(whisperDir, { recursive: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const src = path.join(prebuiltDir, entry.name);
+      const dst = path.join(whisperDir, entry.name);
+      await fs.copyFile(src, dst);
+      if (process.platform !== "win32" && entry.name === "main") {
+        await fs.chmod(dst, 0o755);
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function ensureLocalWhisperReady(model: WhisperModel): Promise<void> {
   if (!globalForWhisper.__voxcutWhisperReadyPromise) {
     globalForWhisper.__voxcutWhisperReadyPromise = (async () => {
+      const whisperDir = getWhisperDir();
+      await fs.mkdir(whisperDir, { recursive: true });
       console.log(
         `[VoxCut Audio] Préparation de whisper.cpp v${WHISPER_CPP_VERSION} (modèle "${model}")...`
       );
-      await installWhisperCpp({
-        to: WHISPER_DIR,
-        version: WHISPER_CPP_VERSION,
-        printOutput: false,
-      });
+      const binPath = path.join(
+        whisperDir,
+        process.platform === "win32" ? "main.exe" : "main"
+      );
+      let hasBin: boolean;
+      try {
+        await fs.access(binPath);
+        hasBin = true;
+      } catch {
+        hasBin = await seedPrebuiltWhisperBinary(whisperDir);
+      }
+      if (!hasBin) {
+        await installWhisperCpp({
+          to: whisperDir,
+          version: WHISPER_CPP_VERSION,
+          printOutput: false,
+        });
+      }
       await downloadWhisperModel({
         model,
-        folder: WHISPER_DIR,
+        folder: whisperDir,
         printOutput: false,
       });
       console.log(`[VoxCut Audio] whisper.cpp + modèle "${model}" prêts.`);
@@ -351,11 +395,12 @@ async function fallbackPlainWhisperText(
   clipDurationSec: number
 ): Promise<SyncedWordItem[]> {
   try {
+    const whisperDir = getWhisperDir();
     const mainBin = path.join(
-      WHISPER_DIR,
+      whisperDir,
       process.platform === "win32" ? "main.exe" : "main"
     );
-    const modelPath = path.join(WHISPER_DIR, `ggml-${model}.bin`);
+    const modelPath = path.join(whisperDir, `ggml-${model}.bin`);
     const args = [
       "-m",
       modelPath,
@@ -373,7 +418,7 @@ async function fallbackPlainWhisperText(
     }
 
     const { stdout } = await execFileAsync(mainBin, args, {
-      cwd: WHISPER_DIR,
+      cwd: whisperDir,
       timeout: 15000,
     });
 
@@ -451,7 +496,7 @@ async function transcribeViaLocalWhisperCpp(params: {
   const whisperCppOutput = await Promise.race([
     transcribe({
       inputPath: path.resolve(audioPath),
-      whisperPath: WHISPER_DIR,
+      whisperPath: getWhisperDir(),
       whisperCppVersion: WHISPER_CPP_VERSION,
       model,
       tokenLevelTimestamps: true,

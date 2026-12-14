@@ -1,6 +1,9 @@
 {
   "name": "voxcut",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "description": "Studio de montage vidéo documentaire match-cut d'articles de presse synchronisé sur texte ou musique",
+  "author": "999romain",
+  "main": "electron/main.cjs",
   "private": true,
   "engines": {
     "node": ">=20.0.0",
@@ -15,7 +18,12 @@
     "lint": "eslint src scripts",
     "remotion:studio": "npx remotion studio src/remotion/index.ts",
     "capture:test": "tsx scripts/test-capture.ts",
-    "sfx:generate": "tsx scripts/generate-sfx.ts"
+    "sfx:generate": "tsx scripts/generate-sfx.ts",
+    "desktop:icon": "tsx scripts/generate-app-icon.ts",
+    "desktop:whisper-ci": "tsx scripts/build-whisper-ci.ts",
+    "desktop:prepare": "tsx scripts/prepare-desktop.ts",
+    "desktop:dev": "electron .",
+    "desktop:build": "npm run desktop:prepare && electron-builder --config electron-builder.yml --publish never"
   },
   "dependencies": {
     "@remotion/bundler": "4.0.549",
@@ -37,6 +45,8 @@
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "tailwindcss": "^4.1.0",

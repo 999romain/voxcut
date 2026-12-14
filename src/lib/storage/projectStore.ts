@@ -2,7 +2,14 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { ProjectData } from "@/types/project";
 
-export const PROJECTS_ROOT = path.join(process.cwd(), "data", "projects");
+export function getDataRoot(): string {
+  const envDir = process.env.VOXCUT_DATA_DIR?.trim();
+  return envDir ? path.resolve(envDir) : path.join(process.cwd(), "data");
+}
+
+export function getProjectsRoot(): string {
+  return path.join(getDataRoot(), "projects");
+}
 
 function sanitizeId(id: string): string {
   if (!/^[a-zA-Z0-9_-]{4,64}$/.test(id)) {
@@ -12,7 +19,7 @@ function sanitizeId(id: string): string {
 }
 
 export function getProjectDir(projectId: string): string {
-  return path.join(PROJECTS_ROOT, sanitizeId(projectId));
+  return path.join(getProjectsRoot(), sanitizeId(projectId));
 }
 
 export function getCapturesDir(projectId: string): string {
@@ -116,9 +123,10 @@ export async function mutateProject(
 
 export async function deleteProject(projectId: string): Promise<boolean> {
   return withProjectLock(projectId, async () => {
+    const projectsRoot = getProjectsRoot();
     const dir = getProjectDir(projectId);
     const resolved = path.resolve(dir);
-    if (!resolved.startsWith(path.resolve(PROJECTS_ROOT) + path.sep)) {
+    if (!resolved.startsWith(path.resolve(projectsRoot) + path.sep)) {
       throw new Error("Chemin de projet invalide.");
     }
     try {
@@ -133,8 +141,9 @@ export async function deleteProject(projectId: string): Promise<boolean> {
 
 export async function listRecentProjects(limit = 12): Promise<ProjectData[]> {
   try {
-    await fs.mkdir(PROJECTS_ROOT, { recursive: true });
-    const entries = await fs.readdir(PROJECTS_ROOT, { withFileTypes: true });
+    const projectsRoot = getProjectsRoot();
+    await fs.mkdir(projectsRoot, { recursive: true });
+    const entries = await fs.readdir(projectsRoot, { withFileTypes: true });
     const dirs = entries.filter((e) => e.isDirectory());
 
     // Stat project.json mtime first so we only read/parse the newest `limit` projects

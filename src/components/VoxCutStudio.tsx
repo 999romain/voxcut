@@ -1,7 +1,14 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Film, Loader2, SlidersHorizontal } from "lucide-react";
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  Film,
+  Loader2,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { tokenizeInput } from "@/lib/scraper/tokenizer";
 import {
   DEFAULT_SETTINGS,
@@ -51,6 +58,12 @@ export function VoxCutStudio() {
   const [showActivityLog, setShowActivityLog] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<{
+    currentVersion: string;
+    latestVersion: string;
+    downloadUrl: string;
+    releaseUrl: string;
+  } | null>(null);
 
   const previewRef = useRef<RemotionPreviewHandle>(null);
   const settingsDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -121,6 +134,51 @@ export function VoxCutStudio() {
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Silently check GitHub Releases for a newer desktop version (respects dismissed version in localStorage)
+  useEffect(() => {
+    const checkUpdates = async (force = false) => {
+      try {
+        const res = await fetch(force ? "/api/updates?force=1" : "/api/updates");
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          currentVersion?: string;
+          latestVersion?: string | null;
+          updateAvailable?: boolean;
+          downloadUrl?: string | null;
+          releaseUrl?: string | null;
+        };
+        if (data.updateAvailable && data.latestVersion) {
+          const dismissed =
+            !force &&
+            typeof window !== "undefined" &&
+            window.localStorage.getItem("voxcut:dismissedUpdate") ===
+              data.latestVersion;
+          if (!dismissed) {
+            setUpdateInfo({
+              currentVersion: data.currentVersion || "1.0.0",
+              latestVersion: data.latestVersion,
+              downloadUrl:
+                data.downloadUrl ||
+                data.releaseUrl ||
+                "https://github.com/999romain/voxcut/releases/latest",
+              releaseUrl:
+                data.releaseUrl ||
+                "https://github.com/999romain/voxcut/releases/latest",
+            });
+          }
+        }
+      } catch {
+        // Ignore offline/network errors during background update check
+      }
+    };
+
+    void checkUpdates(false);
+    const onManualCheck = () => void checkUpdates(true);
+    window.addEventListener("voxcut:check-updates", onManualCheck);
+    return () =>
+      window.removeEventListener("voxcut:check-updates", onManualCheck);
   }, []);
 
   const isScraping =
@@ -790,6 +848,64 @@ export function VoxCutStudio() {
         onStartRender={handleStartRender}
         onRevealRender={handleRevealRender}
       />
+
+      {updateInfo && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#efe9de]/[0.08] bg-[#1c1a18] px-4 py-2 text-xs text-[#efe9de] lg:px-6">
+          <div className="flex items-center gap-2.5">
+            <span
+              className="h-2 w-2 rounded-full"
+              style={{ backgroundColor: settings.highlighterColor }}
+            />
+            <span>
+              Nouvelle version{" "}
+              <strong className="font-mono font-medium">
+                v{updateInfo.latestVersion}
+              </strong>{" "}
+              disponible{" "}
+              <span className="text-[#8a847a]">
+                (actuelle : v{updateInfo.currentVersion})
+              </span>
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <a
+              href={updateInfo.downloadUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-7 items-center gap-1 rounded-md bg-[#efe9de] px-2.5 text-xs font-medium text-[#12110f] transition-opacity hover:opacity-90"
+            >
+              Télécharger
+              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+            </a>
+            <a
+              href={updateInfo.releaseUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-7 items-center rounded-md border border-[#efe9de]/[0.1] bg-[#262421] px-2.5 text-xs text-[#aaa398] transition-colors hover:text-[#efe9de]"
+            >
+              Notes
+            </a>
+            <button
+              type="button"
+              aria-label="Masquer cette mise à jour"
+              onClick={() => {
+                try {
+                  window.localStorage.setItem(
+                    "voxcut:dismissedUpdate",
+                    updateInfo.latestVersion
+                  );
+                } catch {
+                  // Ignore storage errors
+                }
+                setUpdateInfo(null);
+              }}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[#8a847a] transition-colors hover:text-[#efe9de]"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+            </button>
+          </div>
+        </div>
+      )}
 
       {errorBanner && (
         <div className="border-b border-[#e5484d]/30 bg-[#e5484d]/10 px-6 py-2.5 text-xs text-[#f4a5a8]">
