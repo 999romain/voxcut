@@ -34,10 +34,10 @@ flowchart LR
    - `TreeWalker` sur les nœuds texte en excluant `nav/header/footer/aside`, `<figure>`, `<figcaption>`, carrousels (`.carousel`, `.slider`, `.swiper`), textes masqués (`sr-only`, `visually-hidden`, `clip`, `overflow: hidden`) et bandeaux Wikipédia (`.hatnote`, `.homonymie`, `.infobox`, `.navbox`).
    - **Intégrité mono-ligne :** `getVisualLineRects(range)` rejette toute occurrence coupée sur 2 lignes afin qu'un groupe multi-mots ne soit jamais surligné à moitié.
    - `Range.getBoundingClientRect()` → `window.scrollTo` pour centrer le mot au milieu du viewport `1440×810` → sonde `elementsFromPoint()` sur **3 points horizontaux** (gauche, centre, droite) pour rejeter tout texte recouvert par une image/carrousel → mesure finale `(x, y, width, height)` et coordonnées normalisées `(nx, ny, nWidth, nHeight)`.
-4. **Capture HiDPI & secours garanti (`captureService.ts`) :**
-   - Capture master en **PNG sans perte à `deviceScaleFactor: 3`** (`4320×2430`) pour préserver une netteté d'impression sous zoom 3×.
-   - Capture d'une vignette JPEG recadrée (`460×240`, `scale: "css"`, ~15–30 Ko) pour le filmstrip UI.
-   - En dernier recours sur les mots/expressions introuvables en presse (argot, contractions), génération d'une coupure éditoriale locale `archive.presse` avec `white-space: nowrap` sur la phrase cible (taux de succès 100 %).
+4. **Capture HiDPI, sandbox & secours typographique transparent (`captureService.ts`) :**
+   - Chromium tourne avec sa sandbox OS activée par défaut (`VOXCUT_ALLOW_NO_SANDBOX=1` optionnel pour Docker), sans `bypassCSP` ni `ignoreHTTPSErrors`, et chaque URL/redirection est vérifiée par `assertSafePublicHttpUrl` / `isObviouslyUnsafeUrl`.
+   - Capture master en **PNG sans perte à `deviceScaleFactor: 3`** (`4320×2430`) pour préserver une netteté d'impression sous zoom 3×, plus une vignette JPEG recadrée (`460×240`, `scale: "css"`, ~15–30 Ko) pour le filmstrip UI.
+   - Si aucun article web ne contient l'expression (argot, contractions), génération d'une carte typographique locale marquée `isSyntheticFallback: true` (`sourceDomain: "carte générée"`, `white-space: nowrap`) sur laquelle le badge de crédit presse est automatiquement masqué dans Remotion.
 
 ---
 
@@ -92,4 +92,17 @@ En mode `audio` (`fps = 30 | 60`, toutes les durées en frames s'adaptent automa
   - *Intro instrumentale :* si `startSec[0] >= silenceThresholdSec`, la piste reste sur le fond sombre texturé + grain papier jusqu'à `cutFrame[0]`.
   - *Pauses entre phrases :* le plan `i` conserve une courte queue de lecture (`180 ms`) puis effectue un fondu sortant (`~150 ms`) vers le fond texturé jusqu'à `cutFrame[i+1]`.
   - *Outro :* queue de `280 ms` puis fondu sortant (`~230 ms`).
-- **Export MP4 accéléré (`renderService.ts`) :** réutilisation d'une instance `openBrowser()`, compositing GPU `gl: "angle"` (Metal sur macOS), encodage matériel `hardwareAcceleration: "if-possible"` (Apple VideoToolbox, `videoBitrate: "14M"`), capture `imageFormat: "jpeg"` (`jpegQuality: 95`) et parallélisme automatique `CPU - 1` (`VOXCUT_RENDER_CONCURRENCY`).
+- **Export MP4 accéléré (`renderService.ts`) :** verrou synchrone anti-course, réutilisation d'une instance `openBrowser()`, compositing GPU `gl: "angle"` (Metal sur macOS), encodage matériel `hardwareAcceleration: "if-possible"` (Apple VideoToolbox, `videoBitrate: "14M"`), capture `imageFormat: "jpeg"` (`jpegQuality: 95`) et parallélisme automatique `CPU - 1` (`VOXCUT_RENDER_CONCURRENCY`).
+
+---
+
+## 5. Sécurité, Fiabilité & Architecture UI Modulaire
+
+- **Gardes HTTP (`src/lib/security/httpGuards.ts`) & Validation (`src/lib/validation/schemas.ts`) :**
+  - Protection anti-SSRF (blocage `file://`, `localhost`, IP privées/loopback/link-local/CGNAT et vérification DNS) sur `customUrl`, les résultats de recherche Playwright et `audioUrl` distant (avec suivi manuel de 4 redirections max et limite 80 Mo en streaming).
+  - Protection anti-CSRF (`Origin`, `Sec-Fetch-Site`, `Content-Type: application/json`) sur toutes les routes mutantes (`POST`/`PATCH`/`DELETE`), et résolution sûre de l'URL locale de rendu (`resolveSafeRenderBaseUrl`).
+  - Schémas Zod unifiés (`PartialProjectSettingsSchema` BPM `45–160`, `SyncedWordItemSchema` max 300 mots avec `end >= start`).
+- **Fiabilité & cycle de vie des projets :**
+  - Debounces accumulatifs par plan (`framingPendingRef`) et sur le calage audio (`audioTimingPendingRef`) dans `VoxCutStudio.tsx` pour éviter toute perte d'édition rapide.
+  - Récupération automatique des rendus **et** des captures orphelines (`captureTracker.ts`) sur `GET /api/projects/[id]`, invalidation systématique des MP4 périmés après modification, et suppression complète des fichiers via `DELETE /api/projects/[id]`.
+- **UI modulaire :** `VoxCutStudio.tsx` délègue le rendu aux sous-composants `src/components/studio/` (`StudioHeader`, `StudioSidebar`, `PlaybackCueBar`, `ActivityLogPanel`), et `SyncedWordsEditor.tsx` délègue à `src/components/sync/` (`LrclibSearchDrawer`, `SyncedWordRow`, `AudioTimingControls`).

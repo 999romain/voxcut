@@ -139,8 +139,10 @@ npx tsx scripts/test-audio-pipeline.ts   # Teste FFmpeg + Whisper.cpp de bout en
 ```text
 voxcut/
 ├── AGENTS.md / CLAUDE.md       # Contexte & règles techniques pour agents IA
+├── LICENSE                     # Licence MIT
+├── eslint.config.mjs           # Configuration ESLint v9 (TypeScript + React Hooks)
 ├── docs/
-│   ├── ARCHITECTURE.md         # Schémas de flux et détails mathématiques
+│   ├── ARCHITECTURE.md         # Schémas de flux, sécurité et détails mathématiques
 │   └── images/                 # Captures du Studio et aperçu GIF pour le README
 ├── data/                       # Stockage local ignoré par Git (projets, captures, MP4, whisper.cpp)
 ├── public/
@@ -151,13 +153,18 @@ voxcut/
     ├── types/project.ts        # Types partagés (ProjectData, WordCapture, AudioTrackConfig...)
     ├── lib/
     │   ├── ai/                 # Mini IA de découpage éditorial & Auto-Split intelligent
-    │   ├── audio/              # FFmpeg, Whisper hybride, LRCLIB & runner audio
-    │   ├── remotion/           # Service de rendu serveur MP4 H.264 60 fps
-    │   ├── scraper/            # Recherche web, nettoyage CMP, DOM locator, file Playwright
-    │   └── storage/            # Stockage JSON atomique avec verrou par projet
+    │   ├── audio/              # FFmpeg, Whisper hybride, aligneur forcé LRCLIB & tests
+    │   ├── remotion/           # Service de rendu serveur MP4 H.264 30/60 fps (GPU/VideoToolbox)
+    │   ├── scraper/            # Recherche web, nettoyage CMP, DOM locator, Playwright & tracker
+    │   ├── security/           # Gardes anti-SSRF (DNS + IP privées), anti-CSRF & tests
+    │   ├── storage/            # Stockage JSON atomique avec verrou par projet & suppression
+    │   └── validation/         # Schémas Zod unifiés (BPM 45–160, syncedWords) & tests
     ├── remotion/               # Compositions vidéo React (WordHighlightSequence, MatchCutComposition)
-    ├── components/             # Interface Studio sombre (Player, WaveSurfer, Sync Editor, Inspector)
-    └── app/                    # Pages Next.js App Router et routes API
+    ├── components/
+    │   ├── studio/             # Sous-composants du Studio (Header, Sidebar, CueBar, ActivityLog)
+    │   ├── sync/               # Sous-composants de l'éditeur Sync (LRCLIB, Row, TimingControls)
+    │   └── *.tsx               # Orchestrateurs Studio, Player, WaveSurfer, Filmstrip, Inspector
+    └── app/                    # Pages Next.js App Router et routes API sécurisées
 ```
 
 ---

@@ -19,26 +19,29 @@ It produces documentary-style **Match-Cut** videos from real press articles in t
 | Path | Responsibility |
 | --- | --- |
 | `src/types/project.ts` | Single source of truth for all TypeScript types (`ProjectData`, `WordCapture`, `WordBoundingBox`, `AudioTrackConfig`, `SyncedWordItem`, `AiPlanSummary`, `ActivityLogEntry`, `MatchCutCompositionProps`) and duration helpers. |
-| `src/lib/storage/projectStore.ts` | Local persistence under `data/projects/<projectId>/` with per-project write locks and atomic JSON rename writes (`project.json.tmp` → `project.json`). |
+| `src/lib/storage/projectStore.ts` | Local persistence under `data/projects/<projectId>/` with per-project write locks, atomic JSON rename writes (`project.json.tmp` → `project.json`), mtime-sorted `listRecentProjects()`, and safe recursive `deleteProject()`. |
+| `src/lib/security/httpGuards.ts` | SSRF protection (`assertSafePublicHttpUrl`, DNS lookup + private/loopback/link-local IP blocking, `fetchPublicBinaryWithLimit` with manual redirects & streaming 80 MB cap), CSRF/Content-Type guard (`verifyMutationRequest`), and safe render base URL resolver (`resolveSafeRenderBaseUrl`). |
+| `src/lib/validation/schemas.ts` | Shared Zod v4 schemas (`PartialProjectSettingsSchema` with BPM `45–160`, `SyncedWordItemSchema` enforcing `end >= start` and max 300 items). |
 | `src/lib/scraper/tokenizer.ts` | `smart` / `words` / `lines` tokenization + FR/EN language heuristic. |
 | `src/lib/scraper/search.ts` | Multi-provider search (optional Serper, Bing News RSS, DuckDuckGo HTML, filtered Wikipedia fallback) guided by clean `editorialTheme` keywords (never raw slang/lyrics). |
 | `src/lib/scraper/popupCleaner.ts` | Single-pass CMP/cookie banner & modal remover across main frame + iframes. |
 | `src/lib/scraper/domLocator.ts` | `TreeWalker` + `Range.getBoundingClientRect()` single-line complete-phrase scorer, ancestor visibility check (rejects `sr-only`/carousels/`<figure>`), viewport centering, 3-point `elementsFromPoint` uncovered verification, and bbox measurement. |
-| `src/lib/scraper/captureService.ts` | Shared headless Chromium manager + `ConcurrencyQueue` (`queue.ts`). Captures `1440×810 @ 3x` (`4320×2430`) lossless PNG masters + ~20 KB cropped JPEG thumbnails + JSON sidecars, with a local archival broadsheet fallback (`archive.presse`, `white-space: nowrap`) when no web press article matches slang/contractions. |
-| `src/lib/scraper/projectRunner.ts` | Async capture orchestrator for Text/BPM projects and single-word regeneration. |
-| `src/lib/audio/ffmpeg.ts` | Auto-resolves bundled `@remotion/compositor-*` `ffmpeg`/`ffprobe` (setting `DYLD_LIBRARY_PATH`/`LD_LIBRARY_PATH`), probes duration, trims `[start, end]` to stereo 192k MP3 (`0.0s`) + 16 kHz mono PCM WAV. |
+| `src/lib/scraper/captureService.ts` | Sandboxed headless Chromium manager + `ConcurrencyQueue` (`queue.ts`) with SSRF URL & route blocking. Captures `1440×810 @ 3x` (`4320×2430`) lossless PNG masters + ~20 KB cropped JPEG thumbnails + JSON sidecars, with an explicit local typographic fallback (`isSyntheticFallback: true`, source badge hidden, `white-space: nowrap`) when no web press article matches. |
+| `src/lib/scraper/captureTracker.ts` | Process-local ref-counted tracker (`isCaptureActiveInProcess`, `trackProjectCapture`) enabling orphan capture recovery after server restarts / dev hot-reloads. |
+| `src/lib/scraper/projectRunner.ts` | Async capture orchestrator for Text/BPM projects (explicit 24-cut limit notice) and single-word regeneration. |
+| `src/lib/audio/ffmpeg.ts` | Cross-platform resolver for bundled `@remotion/compositor-*` `ffmpeg`/`ffprobe` (macOS/Linux/Windows `.exe`), probes duration, trims `[start, end]` to stereo 192k MP3 (`0.0s`) + 16 kHz mono PCM WAV. |
 | `src/lib/audio/lyricsMatcher.ts` | LRCLIB search, filename track parser, synced LRC slicer (`parseSyncedLrcToWords` with `-120ms` reaction lead, `0.052s/char` cadence, and verse breath separation), semi-global anchor-interpolation forced aligner (French elision/phonetic similarity, parenthetical ad-lib stripping, zero lost words, clause-aware line grouping), rhythm/count grouping, and word splitting. |
-| `src/lib/audio/transcribeService.ts` | Hybrid transcription engine: title + duration-verified (`±6s`) LRCLIB lookup → Groq / OpenAI / local Metal `whisper.cpp` using acoustic DTW timestamps (`cap.timestampMs - 90ms`) + neutral no-period `--prompt` (`buildSafeWhisperPrompt`) → hallucination detector + verified `lrclib-sync` rescue. |
+| `src/lib/audio/transcribeService.ts` | Hybrid transcription engine: title + duration-verified (`±6s`) LRCLIB lookup → Groq / OpenAI / local Metal `whisper.cpp` (45s timeout) using acoustic DTW timestamps (`cap.timestampMs - 90ms`) + neutral no-period `--prompt` (`buildSafeWhisperPrompt`) → hallucination detector + verified `lrclib-sync` rescue. |
 | `src/lib/audio/audioProjectRunner.ts` | Launches Playwright only on `selected: true` synced words and performs Auto-Split (`smartSplitPhrase`) only on long failed phrases (`>= 4` words or `>= 1.55s`) to keep cuts readable. |
-| `src/lib/ai/editorialPlanner.ts` | Mini IA planner: Gemini 2.5 Flash / Groq Llama 3.3 / OpenAI GPT-4o-mini if keys exist, else zero-config local FR/EN idiom & syntax chunker targeting `2–4` words (`~0.95s–1.7s/cut`) + orphan `< 0.42s` smoothing + thematic classifier (`inferEditorialTheme`). |
-| `src/lib/remotion/renderService.ts` | Server-side `@remotion/bundler` + `@remotion/renderer` H.264 (`30/60 fps`, `gl: "angle"` on macOS, `hardwareAcceleration: "if-possible"`, `videoBitrate: "14M"`, `imageFormat: "jpeg"`, `jpegQuality: 95`, shared `openBrowser()`, auto `CPU-1` concurrency) exporter with source-mtime bundle invalidation, explicit browser resolution, and active-job tracking. |
-| `src/remotion/WordHighlightSequence.tsx` | Single match-cut shot: HiDPI native layout scaling, focal-point lock, 6 varied camera choreographies (`push-in`, `pull-back`, `pan-glide`, `snap-tilt`, `depth-sweep`, `stop-motion`) + 3 organic Stabilo styles (`chisel-sweep`, `double-pass`, `ink-stamp`), vocal-matched sweep speed, optional fade-out into silences. |
-| `src/remotion/MatchCutComposition.tsx` | Full timeline: BPM `Series` mode OR Audio-Synced `<Sequence>` mode with `<Audio>`, `syncOffsetMs`, `highlightAnticipationMs` (default `120ms`), vocal-paced `highlightSweepFrames` (`8–24`), and `silenceMode` (`"fade"` / `"hold"`). |
-| `src/remotion/PaperGrainOverlay.tsx` | GPU-composited 12 fps stop-motion paper grain using `/textures/paper-grain.png`. |
-| `src/components/VoxCutStudio.tsx` | Streamlined dark Studio UI with live playhead-synced word cue bar, quick visual presets (`Docu / Dynamique / Épuré`), collapsible advanced settings, expandable sync editor, Remotion Player, filmstrip, and inspector. |
+| `src/lib/ai/editorialPlanner.ts` | Mini IA planner: Gemini 2.5 Flash / Groq Llama 3.3 / OpenAI GPT-4o-mini (strict monotonic cut validation + unique IDs + warning logs) if keys exist, else zero-config local FR/EN idiom & syntax chunker targeting `2–4` words (`~0.95s–1.7s/cut`) + orphan `< 0.42s` smoothing + thematic classifier (`inferEditorialTheme`). |
+| `src/lib/remotion/renderService.ts` | Server-side `@remotion/bundler` + `@remotion/renderer` H.264 (`30/60 fps`, `gl: "angle"` on macOS, `hardwareAcceleration: "if-possible"`, `videoBitrate: "14M"`, `imageFormat: "jpeg"`, `jpegQuality: 95`, shared `openBrowser()`, auto `CPU-1` concurrency) exporter with synchronous render lock, source-mtime bundle invalidation, cross-platform browser resolution, and active-job tracking. |
+| `src/remotion/WordHighlightSequence.tsx` | Single match-cut shot: HiDPI native layout scaling, focal-point lock, 6 varied camera choreographies + 3 organic Stabilo styles, vocal-matched sweep speed, optional fade-out into silences, and automatic hiding of source badge on `isSyntheticFallback` shots. |
+| `src/remotion/MatchCutComposition.tsx` | Full timeline: BPM `Series` mode OR Audio-Synced `<Sequence>` mode with `<Audio>`, `syncOffsetMs`, `highlightAnticipationMs` (default `120ms`), vocal-paced `highlightSweepFrames`, and `silenceMode` (`"fade"` / `"hold"`). |
+| `src/remotion/PaperGrainOverlay.tsx` | GPU-composited 12 fps stop-motion paper grain using `/textures/paper-grain.png` (FPS-aware for 30 & 60 fps). |
+| `src/components/VoxCutStudio.tsx` | Main Studio state orchestrator (per-word accumulating framing debounce, accumulating audio timing debounce, polling, player sync) composing `src/components/studio/*` (`StudioHeader`, `StudioSidebar`, `PlaybackCueBar`, `ActivityLogPanel`). |
 | `src/components/AudioTrimmerPanel.tsx` | File upload / direct URL import + WaveSurfer v8 Regions trimmer + 1-click Auto-Pilot (`Créer la vidéo synchronisée`) chaining `transcribe → plan → sync/capture`. |
-| `src/components/SyncedWordsEditor.tsx` | Collapsible Step 2 editor: Mini IA status banner, grouping menu, LRCLIB drawer (`⚡ Synchro exacte`), visual silence-gap markers, and live sync sliders. |
-| `src/components/RemotionPreview.tsx` | Memoized `@remotion/player` wrapper (`16:9` & `9:16`). |
+| `src/components/SyncedWordsEditor.tsx` | Collapsible Step 2 editor orchestrator composing `src/components/sync/*` (`LrclibSearchDrawer`, `SyncedWordRow`, `AudioTimingControls`). |
+| `src/components/RemotionPreview.tsx` | Memoized `@remotion/player` wrapper (`16:9` & `9:16`, `30` & `60 fps`). |
 
 ---
 
@@ -125,6 +128,8 @@ These are real bugs already encountered and fixed in this codebase. **Preserve e
 ```bash
 # Always run after code changes (safe while dev server is running):
 npm run typecheck
+npm run test
+npm run lint
 
 # Verify Playwright web search + popup cleanup + DOM Range bbox + 3x PNG capture:
 npm run capture:test -- "intelligence artificielle"
