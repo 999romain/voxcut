@@ -79,6 +79,31 @@ async function getSharedBrowser(): Promise<Browser> {
   return globalForBrowser.__voxcutBrowserPromise;
 }
 
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  message: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+async function safeCloseContext(context: BrowserContext | null): Promise<void> {
+  if (!context) return;
+  await withTimeout(
+    context.close().catch(() => {}),
+    2500,
+    "Context close timeout"
+  ).catch(() => {});
+}
+
 export async function closeSharedBrowser(): Promise<void> {
   if (globalForBrowser.__voxcutBrowser) {
     const b = globalForBrowser.__voxcutBrowser;
@@ -231,8 +256,16 @@ export async function captureWordFromWeb(
       ? Math.min(activeCandidates.length, 4)
       : Math.min(activeCandidates.length, 5);
     let lastError = "Mot introuvable dans les articles parcourus.";
+    const wordLoopStartedAt = Date.now();
+    const WORD_BUDGET_MS = 22000;
+    const ATTEMPT_TIMEOUT_MS = 12000;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (attempt > 0 && Date.now() - wordLoopStartedAt >= WORD_BUDGET_MS) {
+        lastError = `Délai de recherche atteint pour « ${word} ».`;
+        break;
+      }
+
       const candidate = activeCandidates[attempt];
       if (!candidate) break;
       triedUrls.add(candidate.url);
@@ -240,158 +273,180 @@ export async function captureWordFromWeb(
       let context: BrowserContext | null = null;
       try {
         // Verify DNS & public IP before Chromium navigates to any candidate URL
-        const safeCandidateUrl = await assertSafePublicHttpUrl(candidate.url);
+        const safeCandidateUrl = await withTimeout(
+          assertSafePublicHttpUrl(candidate.url),
+          4000,
+          `DNS trop lent sur ${candidate.domain}`
+        );
 
         context = await createCleanContext(browser, lang);
-        const page = await context.newPage();
+        const activeContext = context;
 
-        await page.addInitScript(() => {
-          Object.defineProperty(navigator, "webdriver", {
-            get: () => undefined,
-          });
-        });
+        const attemptResult = await withTimeout(
+          (async (): Promise<CaptureWordOutput | null> => {
+            const page = await activeContext.newPage();
+            page.setDefaultTimeout(6500);
+            page.setDefaultNavigationTimeout(8500);
+            page.on("dialog", (d) => {
+              void d.dismiss().catch(() => {});
+            });
 
-        const response = await page.goto(safeCandidateUrl.toString(), {
-          waitUntil: "domcontentloaded",
-          timeout: 10000,
-        });
+            await page.addInitScript(() => {
+              Object.defineProperty(navigator, "webdriver", {
+                get: () => undefined,
+              });
+            });
 
-        if (response && response.status() >= 400) {
-          lastError = `HTTP ${response.status()} sur ${candidate.domain}`;
-          continue;
-        }
+            const response = await page.goto(safeCandidateUrl.toString(), {
+              waitUntil: "domcontentloaded",
+              timeout: 8000,
+            });
 
-        await Promise.race([
-          page.evaluate(() => document.fonts?.ready).catch(() => {}),
-          page.waitForTimeout(900),
-        ]);
+            if (response && response.status() >= 400) {
+              lastError = `HTTP ${response.status()} sur ${candidate.domain}`;
+              return null;
+            }
 
-        await cleanPopupsAndOverlays(page);
+            await Promise.race([
+              page.evaluate(() => document.fonts?.ready).catch(() => {}),
+              page.waitForTimeout(800),
+            ]);
 
-        // Require the COMPLETE target phrase on a single uncovered line (never highlight half a phrase!)
-        const located = await locateAndCenterWord(page, word, CAPTURE_DPR);
-        if (!located) {
-          lastError = `Mot « ${word} » absent ou masqué sur ${candidate.domain}`;
-          continue;
-        }
+            await cleanPopupsAndOverlays(page);
 
-        const prefix = String(index + 1).padStart(2, "0");
-        const slug = slugifyWord(word);
-        const uniqueSuffix = Date.now().toString(36).slice(-4);
-        const imageFilename = `${prefix}-${slug}-${uniqueSuffix}.png`;
-        const thumbnailFilename = `${prefix}-${slug}-${uniqueSuffix}-thumb.jpg`;
-        const metadataFilename = `${prefix}-${slug}-${uniqueSuffix}.json`;
+            // Require the COMPLETE target phrase on a single uncovered line (never highlight half a phrase!)
+            const located = await locateAndCenterWord(page, word, CAPTURE_DPR);
+            if (!located) {
+              lastError = `Mot « ${word} » absent ou masqué sur ${candidate.domain}`;
+              return null;
+            }
 
-        const imagePath = path.join(outputDir, imageFilename);
-        const thumbnailPath = path.join(outputDir, thumbnailFilename);
-        const metadataPath = path.join(outputDir, metadataFilename);
+            const prefix = String(index + 1).padStart(2, "0");
+            const slug = slugifyWord(word);
+            const uniqueSuffix = Date.now().toString(36).slice(-4);
+            const imageFilename = `${prefix}-${slug}-${uniqueSuffix}.png`;
+            const thumbnailFilename = `${prefix}-${slug}-${uniqueSuffix}-thumb.jpg`;
+            const metadataFilename = `${prefix}-${slug}-${uniqueSuffix}.json`;
 
-        // Lossless HiDPI PNG (3600x2700) for razor-sharp typography in both 16:9 and 9:16 TikTok framing
-        await page.screenshot({
-          path: imagePath,
-          type: "png",
-          fullPage: false,
-          animations: "disabled",
-        });
+            const imagePath = path.join(outputDir, imageFilename);
+            const thumbnailPath = path.join(outputDir, thumbnailFilename);
+            const metadataPath = path.join(outputDir, metadataFilename);
 
-        // Verify no late ad/font layout shift or delayed overlay covered the word during screenshot
-        const postShotBbox = await remeasureLocatedWord(page, CAPTURE_DPR);
-        if (!postShotBbox) {
-          lastError = `Overlay tardif ou décalage sur ${candidate.domain}`;
-          continue;
-        }
-        if (
-          Math.abs(postShotBbox.x - located.bbox.x) > 3 ||
-          Math.abs(postShotBbox.y - located.bbox.y) > 3 ||
-          Math.abs(postShotBbox.height - located.bbox.height) > 3
-        ) {
-          located.bbox = postShotBbox;
-          await page.screenshot({
-            path: imagePath,
-            type: "png",
-            fullPage: false,
-            animations: "disabled",
-          });
-        }
+            // Lossless HiDPI PNG (3600x2700) with hard timeout so broken webfonts never stall the worker
+            await page.screenshot({
+              path: imagePath,
+              type: "png",
+              fullPage: false,
+              animations: "disabled",
+              timeout: 6500,
+            });
 
-        // Fast lightweight cropped thumbnail centered on the word for snappy Filmstrip rendering
-        const thumbW = Math.min(460, CAPTURE_VIEWPORT.width);
-        const thumbH = Math.min(240, CAPTURE_VIEWPORT.height);
-        const clipX = Math.max(
-          0,
-          Math.min(
-            CAPTURE_VIEWPORT.width - thumbW,
-            Math.round(located.bbox.x + located.bbox.width / 2 - thumbW / 2)
-          )
+            // Verify no late ad/font layout shift or delayed overlay covered the word during screenshot
+            const postShotBbox = await remeasureLocatedWord(page, CAPTURE_DPR);
+            if (!postShotBbox) {
+              lastError = `Overlay tardif ou décalage sur ${candidate.domain}`;
+              return null;
+            }
+            if (
+              Math.abs(postShotBbox.x - located.bbox.x) > 3 ||
+              Math.abs(postShotBbox.y - located.bbox.y) > 3 ||
+              Math.abs(postShotBbox.height - located.bbox.height) > 3
+            ) {
+              located.bbox = postShotBbox;
+              await page.screenshot({
+                path: imagePath,
+                type: "png",
+                fullPage: false,
+                animations: "disabled",
+                timeout: 6500,
+              });
+            }
+
+            // Fast lightweight cropped thumbnail centered on the word for snappy Filmstrip rendering
+            const thumbW = Math.min(460, CAPTURE_VIEWPORT.width);
+            const thumbH = Math.min(240, CAPTURE_VIEWPORT.height);
+            const clipX = Math.max(
+              0,
+              Math.min(
+                CAPTURE_VIEWPORT.width - thumbW,
+                Math.round(located.bbox.x + located.bbox.width / 2 - thumbW / 2)
+              )
+            );
+            const clipY = Math.max(
+              0,
+              Math.min(
+                CAPTURE_VIEWPORT.height - thumbH,
+                Math.round(located.bbox.y + located.bbox.height / 2 - thumbH / 2)
+              )
+            );
+            await page.screenshot({
+              path: thumbnailPath,
+              type: "jpeg",
+              quality: 72,
+              scale: "css",
+              clip: { x: clipX, y: clipY, width: thumbW, height: thumbH },
+              animations: "disabled",
+              timeout: 5000,
+            });
+
+            const finalUrl = page.url() || candidate.url;
+            let finalDomain = candidate.domain;
+            try {
+              finalDomain = new URL(finalUrl).hostname.replace(/^www\./, "");
+            } catch {
+              // Keep candidate domain
+            }
+
+            const capturedAt = new Date().toISOString();
+            const output: CaptureWordOutput = {
+              imageFilename,
+              thumbnailFilename,
+              metadataFilename,
+              bbox: located.bbox,
+              matchedText: located.matchedText,
+              sourceUrl: finalUrl,
+              sourceTitle: located.pageTitle || candidate.title || finalDomain,
+              sourceDomain: finalDomain,
+              contextSnippet: located.contextSnippet,
+              triedUrls: Array.from(triedUrls),
+              capturedAt,
+            };
+
+            await fs.writeFile(
+              metadataPath,
+              JSON.stringify(
+                {
+                  word,
+                  matchedText: output.matchedText,
+                  sourceUrl: output.sourceUrl,
+                  sourceTitle: output.sourceTitle,
+                  sourceDomain: output.sourceDomain,
+                  contextSnippet: output.contextSnippet,
+                  imageFilename: output.imageFilename,
+                  thumbnailFilename: output.thumbnailFilename,
+                  bbox: output.bbox,
+                  capturedAt: output.capturedAt,
+                },
+                null,
+                2
+              ),
+              "utf-8"
+            );
+
+            return output;
+          })(),
+          ATTEMPT_TIMEOUT_MS,
+          `Délai dépassé (12s) sur ${candidate.domain}`
         );
-        const clipY = Math.max(
-          0,
-          Math.min(
-            CAPTURE_VIEWPORT.height - thumbH,
-            Math.round(located.bbox.y + located.bbox.height / 2 - thumbH / 2)
-          )
-        );
-        await page.screenshot({
-          path: thumbnailPath,
-          type: "jpeg",
-          quality: 72,
-          scale: "css",
-          clip: { x: clipX, y: clipY, width: thumbW, height: thumbH },
-          animations: "disabled",
-        });
 
-        const finalUrl = page.url() || candidate.url;
-        let finalDomain = candidate.domain;
-        try {
-          finalDomain = new URL(finalUrl).hostname.replace(/^www\./, "");
-        } catch {
-          // Keep candidate domain
+        if (attemptResult) {
+          return attemptResult;
         }
-
-        const capturedAt = new Date().toISOString();
-        const output: CaptureWordOutput = {
-          imageFilename,
-          thumbnailFilename,
-          metadataFilename,
-          bbox: located.bbox,
-          matchedText: located.matchedText,
-          sourceUrl: finalUrl,
-          sourceTitle: located.pageTitle || candidate.title || finalDomain,
-          sourceDomain: finalDomain,
-          contextSnippet: located.contextSnippet,
-          triedUrls: Array.from(triedUrls),
-          capturedAt,
-        };
-
-        await fs.writeFile(
-          metadataPath,
-          JSON.stringify(
-            {
-              word,
-              matchedText: output.matchedText,
-              sourceUrl: output.sourceUrl,
-              sourceTitle: output.sourceTitle,
-              sourceDomain: output.sourceDomain,
-              contextSnippet: output.contextSnippet,
-              imageFilename: output.imageFilename,
-              thumbnailFilename: output.thumbnailFilename,
-              bbox: output.bbox,
-              capturedAt: output.capturedAt,
-            },
-            null,
-            2
-          ),
-          "utf-8"
-        );
-
-        return output;
       } catch (err) {
         lastError =
           err instanceof Error ? err.message : "Erreur de chargement Playwright";
       } finally {
-        if (context) {
-          await context.close().catch(() => {});
-        }
+        await safeCloseContext(context);
       }
     }
 
@@ -525,6 +580,7 @@ export async function captureWordFromWeb(
             type: "png",
             fullPage: false,
             animations: "disabled",
+            timeout: 6000,
           });
 
           const thumbW = Math.min(460, CAPTURE_VIEWPORT.width);
@@ -550,6 +606,7 @@ export async function captureWordFromWeb(
             scale: "css",
             clip: { x: clipX, y: clipY, width: thumbW, height: thumbH },
             animations: "disabled",
+            timeout: 5000,
           });
 
           const capturedAt = new Date().toISOString();
@@ -579,7 +636,7 @@ export async function captureWordFromWeb(
       } catch {
         // Fall through to error if even local fallback fails
       } finally {
-        if (fallbackCtx) await fallbackCtx.close().catch(() => {});
+        await safeCloseContext(fallbackCtx);
       }
     }
 
