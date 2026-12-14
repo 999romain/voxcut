@@ -88,7 +88,24 @@ async function main() {
   console.log("[VoxCut Desktop] 3/5 — Assemblage du serveur standalone...");
   const standaloneDir = path.join(NEXT_DESKTOP_DIR, "standalone");
   await fs.mkdir(SERVER_DIR, { recursive: true });
-  await fs.cp(standaloneDir, SERVER_DIR, { recursive: true, dereference: true });
+  const skipTopLevel = new Set([
+    "data",
+    "dist",
+    "desktop-dist",
+    "docs",
+    "build",
+    "electron",
+  ]);
+  await fs.cp(standaloneDir, SERVER_DIR, {
+    recursive: true,
+    dereference: true,
+    filter: (src) => {
+      const rel = path.relative(standaloneDir, src);
+      if (!rel) return true;
+      const firstSeg = rel.split(path.sep)[0];
+      return !skipTopLevel.has(firstSeg);
+    },
+  });
 
   // Next.js standalone requires static assets & public/ copied alongside server.js
   await fs.cp(
@@ -153,7 +170,10 @@ async function main() {
     }
   }
 
-  // Sanity check: ensure native FFmpeg binary is genuinely bundled in @remotion/compositor-*
+  // Sanity check: ensure Next.js runtime AND native FFmpeg binary are genuinely bundled
+  if (!existsSync(path.join(destNm, "next", "package.json"))) {
+    throw new Error(`Module Next.js incomplet dans ${destNm}/next (package.json manquant).`);
+  }
   const expectedFfmpeg = process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg";
   const hasFfmpeg = compositorPkgs.some((pkg) =>
     existsSync(path.join(destNm, ...pkg.split("/"), expectedFfmpeg))

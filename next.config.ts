@@ -7,18 +7,6 @@ const nextConfig: NextConfig = {
     ? {
         output: "standalone",
         distDir: ".next-desktop",
-        outputFileTracingExcludes: {
-          "*": [
-            "./data/**",
-            "./dist/**",
-            "./desktop-dist/**",
-            "./docs/**",
-            "./build/**",
-            "./electron/**",
-            "./node_modules/electron/**",
-            "./node_modules/electron-builder/**",
-          ],
-        },
       }
     : {}),
   serverExternalPackages: [

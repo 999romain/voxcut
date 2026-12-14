@@ -141,6 +141,7 @@ async function startLocalServer() {
     ...process.env,
     ELECTRON_RUN_AS_NODE: "1",
     NODE_ENV: "production",
+    NODE_PATH: path.join(serverDir, "node_modules"),
     HOSTNAME: "127.0.0.1",
     PORT: String(port),
     VOXCUT_BASE_URL: baseUrl,
@@ -154,6 +155,12 @@ async function startLocalServer() {
       : {}),
   };
 
+  let stderrTail = "";
+  let exitReject = null;
+  const earlyExitPromise = new Promise((_, reject) => {
+    exitReject = reject;
+  });
+
   serverProcess = spawn(process.execPath, [serverEntry], {
     cwd: serverDir,
     env,
@@ -164,15 +171,23 @@ async function startLocalServer() {
     process.stdout.write(`[VoxCut Server] ${chunk}`);
   });
   serverProcess.stderr?.on("data", (chunk) => {
-    process.stderr.write(`[VoxCut Server] ${chunk}`);
+    const text = String(chunk);
+    stderrTail = (stderrTail + text).slice(-1200);
+    process.stderr.write(`[VoxCut Server] ${text}`);
   });
   serverProcess.on("exit", (code) => {
     if (!isQuitting && code !== 0) {
-      console.error(`[VoxCut Desktop] Le serveur local s'est arrêté (code ${code}).`);
+      const details = stderrTail.trim();
+      const msg = details
+        ? `Le serveur local s'est arrêté (code ${code}) :\n${details}`
+        : `Le serveur local s'est arrêté (code ${code}).`;
+      console.error(`[VoxCut Desktop] ${msg}`);
+      if (exitReject) exitReject(new Error(msg));
     }
   });
 
-  await waitForServerReady(baseUrl);
+  await Promise.race([waitForServerReady(baseUrl), earlyExitPromise]);
+  exitReject = null;
   serverUrl = baseUrl;
   return baseUrl;
 }

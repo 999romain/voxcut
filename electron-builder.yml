@@ -12,10 +12,20 @@ files:
 extraResources:
   - from: desktop-dist/server
     to: server
+    filter:
+      - "**/*"
+  - from: desktop-dist/server/node_modules
+    to: server/node_modules
+    filter:
+      - "**/*"
   - from: desktop-dist/remotion-bundle
     to: remotion-bundle
+    filter:
+      - "**/*"
   - from: desktop-dist/whisper
     to: whisper
+    filter:
+      - "**/*"
 asar: true
 mac:
   category: public.app-category.video
