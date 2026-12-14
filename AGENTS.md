@@ -39,7 +39,7 @@ It produces documentary-style **Match-Cut** videos from real press articles in t
 | `src/remotion/MatchCutComposition.tsx` | Full timeline: BPM `Series` mode OR Audio-Synced `<Sequence>` mode with `<Audio>`, `syncOffsetMs`, `highlightAnticipationMs` (default `120ms`), vocal-paced `highlightSweepFrames`, and `silenceMode` (`"fade"` / `"hold"`). |
 | `src/remotion/PaperGrainOverlay.tsx` | GPU-composited 12 fps stop-motion paper grain using `/textures/paper-grain.png` (FPS-aware for 30 & 60 fps). |
 | `src/components/VoxCutStudio.tsx` | Main Studio state orchestrator (per-word accumulating framing debounce, accumulating audio timing debounce, polling, player sync) composing `src/components/studio/*` (`StudioHeader`, `StudioSidebar`, `PlaybackCueBar`, `ActivityLogPanel`). |
-| `src/components/AudioTrimmerPanel.tsx` | File upload / direct URL import + WaveSurfer v8 Regions trimmer + 1-click Auto-Pilot (`Créer la vidéo synchronisée`) chaining `transcribe → plan → sync/capture`. |
+| `src/components/AudioTrimmerPanel.tsx` | File upload / direct URL import + WaveSurfer v8 Regions trimmer + 1-click Auto-Pilot (`Créer le montage`) chaining `transcribe → plan → sync/capture`. |
 | `src/components/SyncedWordsEditor.tsx` | Collapsible Step 2 editor orchestrator composing `src/components/sync/*` (`LrclibSearchDrawer`, `SyncedWordRow`, `AudioTimingControls`). |
 | `src/components/RemotionPreview.tsx` | Memoized `@remotion/player` wrapper (`16:9` & `9:16`, `30` & `60 fps`). |
 
@@ -146,6 +146,6 @@ npx tsx scripts/generate-textures.ts
 
 ## 6. Coding Conventions
 
-- **UI language:** French (`lang="fr"`), dark editorial aesthetic (`#09090b` canvas, `#111114` panels, `white/[0.08]` borders, dynamic Stabilo accent).
+- **UI language & design system:** French (`lang="fr"`), Warm Dark editorial aesthetic (`#161513` canvas, `#12110f` chrome/sidebar, `#1c1a18` cards, `#262421` active, `#efe9de/[0.08]` hairlines, `Instrument Sans` + `JetBrains Mono` `tabular-nums`, signature `2px` Stabilo rule).
 - **Storage:** All runtime project files live in `data/` (gitignored). Never commit `data/` artifacts.
 - **Performance:** Filmstrip thumbnails MUST use `word.thumbnailUrl` (~20 KB JPEG) rather than full 4K/5K `imageUrl` PNGs. Poll loops MUST short-circuit state updates when `project.updatedAt` is unchanged.

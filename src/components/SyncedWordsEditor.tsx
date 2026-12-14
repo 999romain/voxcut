@@ -2,11 +2,11 @@
 
 import React, { useMemo, useRef, useState } from "react";
 import {
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
+  Check,
+  FileText,
+  Layers,
   Loader2,
-  Sparkles,
+  Pause,
 } from "lucide-react";
 import {
   alignAndGroupByLyricsLines,
@@ -40,7 +40,6 @@ interface SyncedWordsEditorProps {
   autoSplitOnFail?: boolean;
   highlighterColor: string;
   isScraping: boolean;
-  hasReadyCaptures: boolean;
   onUpdateAudioTimingLive: (patch: {
     highlightAnticipationMs?: number;
     syncOffsetMs?: number;
@@ -59,7 +58,7 @@ const ENGINE_LABELS: Record<AiPlanSummary["engine"], string> = {
   gemini: "Gemini 2.5 Flash",
   groq: "Groq Llama 3.3",
   openai: "GPT-4o Mini",
-  "local-ai": "Mini IA Locale",
+  "local-ai": "Découpage local",
 };
 
 export function SyncedWordsEditor({
@@ -72,13 +71,11 @@ export function SyncedWordsEditor({
   autoSplitOnFail = true,
   highlighterColor,
   isScraping,
-  hasReadyCaptures,
   onUpdateAudioTimingLive,
   onUpdateEditorialPrefs,
   onProjectUpdated,
 }: SyncedWordsEditorProps) {
   const [items, setItems] = useState<SyncedWordItem[]>(syncedWords);
-  const [collapsed, setCollapsed] = useState(false);
   const initialRawRef = useRef<SyncedWordItem[]>(
     rawSyncedWords && rawSyncedWords.length > 0 ? rawSyncedWords : syncedWords
   );
@@ -373,336 +370,305 @@ export function SyncedWordsEditor({
   };
 
   return (
-    <section className="rounded-2xl border border-white/[0.08] bg-[#111114] overflow-hidden">
-      {/* Clean Collapsible Card Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-white/[0.07]">
-        <button
-          type="button"
-          onClick={() => setCollapsed((v) => !v)}
-          className="flex items-center gap-2.5 text-left"
-        >
-          <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white/10 font-mono text-[11px] font-bold text-white">
-            2
+    <section className="overflow-hidden rounded-xl border border-[#efe9de]/[0.08] bg-[#1c1a18]">
+      {/* Clean Header Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#efe9de]/[0.08] px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-sm font-medium text-[#efe9de]">
+            Paroles et découpage
+          </h2>
+          <span className="font-mono text-xs tabular-nums text-[#8a847a]">
+            {selectedCount} plans
+            {avgSecPerCut > 0 ? ` · ~${avgSecPerCut.toFixed(2)} s / plan` : ""}
           </span>
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-100">
-                Paroles &amp; Découpage Mini IA
-              </h2>
-              <span className="rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-zinc-300">
-                {selectedCount} plans
-              </span>
-              {avgSecPerCut > 0 && (
-                <span
-                  className={`rounded-full border px-2 py-0.5 font-mono text-[11px] ${
-                    avgSecPerCut >= 0.55
-                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                      : avgSecPerCut >= 0.38
-                        ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
-                        : "border-red-500/30 bg-red-500/10 text-red-300"
-                  }`}
-                >
-                  ~{avgSecPerCut.toFixed(2)}s / plan
-                </span>
-              )}
-              {aiPlan && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-300">
-                  <CheckCircle2 className="h-3 w-3" />
-                  Mini IA OK
-                </span>
-              )}
-            </div>
-          </div>
-          {hasReadyCaptures && (
-            <span className="ml-1 text-zinc-500">
-              {collapsed ? (
-                <ChevronDown className="h-4 w-4" />
-              ) : (
-                <ChevronUp className="h-4 w-4" />
-              )}
+          {aiPlan && (
+            <span className="inline-flex items-center gap-1 text-xs text-[#4cc38a]">
+              <Check className="h-3.5 w-3.5" strokeWidth={1.75} />
+              Découpage prêt
             </span>
           )}
-        </button>
+        </div>
 
-        {/* Primary 3-Control Action Bar (Zero Button Soup) */}
+        {/* Focused Action Bar */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             disabled={isAiPlanning}
             onClick={handleRunMiniAiPlan}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/40 bg-amber-300/15 px-3 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-300/25 disabled:opacity-45"
+            className="inline-flex h-8 items-center gap-2 rounded-lg border border-[#efe9de]/[0.12] bg-[#262421] px-3 text-xs font-medium text-[#efe9de] transition-colors duration-150 hover:border-[#efe9de]/[0.24] disabled:opacity-45"
           >
             {isAiPlanning ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />
             ) : (
-              <Sparkles className="h-3.5 w-3.5" />
+              <Layers className="h-3.5 w-3.5 text-[#aaa398]" strokeWidth={1.5} />
             )}
-            {isAiPlanning ? "Analyse Mini IA…" : "Découpage Mini IA"}
+            {isAiPlanning ? "Découpage en cours…" : "Découpage automatique"}
           </button>
 
           <select
+            aria-label="Outils de groupement"
             value=""
             onChange={(e) => {
               handleQuickTool(e.target.value);
               e.target.value = "";
             }}
-            className="rounded-lg border border-white/10 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-300 outline-none hover:border-white/25"
+            className="h-8 rounded-lg border border-[#efe9de]/[0.08] bg-[#161513] px-2.5 text-xs text-[#aaa398] outline-none transition-colors duration-150 hover:border-[#efe9de]/[0.16] hover:text-[#efe9de]"
           >
-            <option value="">Outils de groupement…</option>
-            <option value="dur-065">Grouper : Rythme ≥ 0.65s</option>
-            <option value="dur-095">Grouper : Rythme ≥ 0.95s</option>
-            <option value="count-2">Grouper : 2 mots</option>
-            <option value="count-3">Grouper : 3 mots</option>
-            <option value="lyrics-lines">Grouper : Par lignes de paroles</option>
-            <option value="filter-fillers">Décocher les mots de liaison</option>
-            <option value="filter-fast">Décocher les plans &lt; 0.25s</option>
-            <option value="select-all">Tout sélectionner</option>
+            <option value="">Grouper…</option>
+            <option value="dur-065">Par rythme (≥ 0,65 s)</option>
+            <option value="dur-095">Par rythme (≥ 0,95 s)</option>
+            <option value="count-2">Par 2 mots</option>
+            <option value="count-3">Par 3 mots</option>
+            <option value="lyrics-lines">Par lignes de paroles</option>
+            <option value="filter-fillers">Retirer les mots de liaison</option>
+            <option value="filter-fast">Retirer les plans &lt; 0,25 s</option>
+            <option value="select-all">Tout cocher</option>
             <option value="reset-raw">
-              Réinitialiser ({rawBase.length} mots bruts)
+              Revenir aux {rawBase.length} mots bruts
             </option>
           </select>
 
           <button
             type="button"
-            onClick={() => {
-              setCollapsed(false);
-              setShowLyricsDrawer((v) => !v);
-            }}
-            className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+            onClick={() => setShowLyricsDrawer((v) => !v)}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors duration-150 ${
               showLyricsDrawer
-                ? "border-white/30 bg-white/12 text-white"
-                : "border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.1]"
+                ? "border-[#efe9de]/[0.24] bg-[#262421] text-[#efe9de]"
+                : "border-[#efe9de]/[0.08] bg-[#161513] text-[#aaa398] hover:border-[#efe9de]/[0.16] hover:text-[#efe9de]"
             }`}
           >
-            Paroles {lyricsInput.trim() ? "✓" : "+"}
+            <FileText className="h-3.5 w-3.5" strokeWidth={1.5} />
+            Paroles exactes
+            {lyricsInput.trim() && (
+              <Check className="h-3.5 w-3.5 text-[#4cc38a]" strokeWidth={1.75} />
+            )}
           </button>
         </div>
       </div>
 
-      {!collapsed && (
-        <div className="space-y-3.5 p-4">
-          {/* Explicit Mini IA Report Banner */}
-          {isAiPlanning ? (
-            <div className="flex items-center gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3.5 py-2.5 text-xs text-amber-100">
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin text-amber-300" />
-              <div>
-                <p className="font-medium">Mini IA en cours d&apos;analyse…</p>
-                <p className="text-[11px] text-amber-200/75">
-                  Détection du thème éditorial, regroupement des expressions et génération des requêtes presse.
-                </p>
-              </div>
+      <div className="space-y-4 p-4">
+        {/* Status Summary Banner */}
+        {isAiPlanning ? (
+          <div className="flex items-center gap-3 rounded-lg border border-[#efe9de]/[0.12] bg-[#161513] px-3 py-2.5 text-xs text-[#efe9de]">
+            <Loader2
+              className="h-4 w-4 shrink-0 animate-spin text-[#aaa398]"
+              strokeWidth={1.5}
+            />
+            <div>
+              <p className="font-medium">Analyse des paroles en cours…</p>
+              <p className="text-[#8a847a]">
+                Regroupement des expressions et choix du thème de recherche presse
+              </p>
             </div>
-          ) : aiPlan ? (
-            <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/[0.06] px-3.5 py-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>
-                    Mini IA terminée ({ENGINE_LABELS[aiPlan.engine]})
-                  </span>
-                  <span className="font-mono text-[11px] font-normal text-emerald-200/80">
-                    {aiPlan.inputWordCount} mots → {aiPlan.outputCutCount} plans
-                  </span>
-                </div>
-                <span className="rounded-md border border-emerald-400/20 bg-black/30 px-2 py-0.5 font-mono text-[10px] text-emerald-200">
-                  Thème : {aiPlan.theme}
+          </div>
+        ) : aiPlan ? (
+          <div className="rounded-lg border border-[#4cc38a]/25 bg-[#4cc38a]/[0.06] px-3 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-medium text-[#4cc38a]">
+                <Check className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <span>Découpage terminé ({ENGINE_LABELS[aiPlan.engine]})</span>
+                <span className="font-mono font-normal tabular-nums text-[#aaa398]">
+                  {aiPlan.inputWordCount} mots → {aiPlan.outputCutCount} plans
                 </span>
               </div>
-              <ul className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-emerald-100/75">
-                {aiPlan.steps.map((step, i) => (
-                  <li key={i}>• {step}</li>
-                ))}
-              </ul>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3.5 py-2 text-xs text-zinc-400">
-              <span>
-                Transcription brute prête ({rawBase.length} mots). Cliquez sur{" "}
-                <strong className="text-amber-200">Découpage Mini IA</strong>{" "}
-                pour grouper intelligemment et définir le thème presse.
+              <span className="font-mono text-xs text-[#aaa398]">
+                Thème : {aiPlan.theme}
               </span>
             </div>
-          )}
+          </div>
+        ) : (
+          <div className="rounded-lg border border-[#efe9de]/[0.08] bg-[#161513] px-3 py-2 text-xs text-[#aaa398]">
+            Transcription prête ({rawBase.length} mots). Utilisez{" "}
+            <span className="font-medium text-[#efe9de]">
+              Découpage automatique
+            </span>{" "}
+            pour regrouper les phrases ou collez vos paroles exactes.
+          </div>
+        )}
 
-          {localActionFeedback && (
-            <div className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[11px] text-zinc-300">
-              {localActionFeedback}
-            </div>
-          )}
+        {localActionFeedback && (
+          <div className="rounded-lg border border-[#efe9de]/[0.1] bg-[#262421] px-3 py-2 text-xs text-[#efe9de]">
+            {localActionFeedback}
+          </div>
+        )}
 
-          {/* Optional Lyrics & LRCLIB Drawer */}
-          {showLyricsDrawer && (
-            <LrclibSearchDrawer
-              lyricsInput={lyricsInput}
-              maxWordsPerLine={maxWordsPerLine}
-              lrclibQuery={lrclibQuery}
-              lrclibResults={lrclibResults}
-              isSearchingLyrics={isSearchingLyrics}
-              isSaving={isSaving}
-              onChangeLyrics={setLyricsInput}
-              onChangeMaxWordsPerLine={setMaxWordsPerLine}
-              onChangeLrclibQuery={setLrclibQuery}
-              onSearchLrclib={() => void handleSearchLrclib()}
-              onPickPlainHit={(hit) => {
-                setLyricsInput(hit.plainLyrics || "");
-                setLrclibResults([]);
-              }}
-              onPickSyncedHit={(hit) => {
-                const synced = parseSyncedLrcToWords(
+        {/* Optional Lyrics & LRCLIB Drawer */}
+        {showLyricsDrawer && (
+          <LrclibSearchDrawer
+            lyricsInput={lyricsInput}
+            maxWordsPerLine={maxWordsPerLine}
+            lrclibQuery={lrclibQuery}
+            lrclibResults={lrclibResults}
+            isSearchingLyrics={isSearchingLyrics}
+            isSaving={isSaving}
+            onChangeLyrics={setLyricsInput}
+            onChangeMaxWordsPerLine={setMaxWordsPerLine}
+            onChangeLrclibQuery={setLrclibQuery}
+            onSearchLrclib={() => void handleSearchLrclib()}
+            onPickPlainHit={(hit) => {
+              setLyricsInput(hit.plainLyrics || "");
+              setLrclibResults([]);
+            }}
+            onPickSyncedHit={(hit) => {
+              const synced = parseSyncedLrcToWords(
+                hit.syncedLyrics!,
+                audio.trimStartSec,
+                audio.trimEndSec
+              );
+              if (synced.length > 0) {
+                setItems(synced);
+                const excerpt = extractLrcExcerptPlainText(
                   hit.syncedLyrics!,
                   audio.trimStartSec,
                   audio.trimEndSec
                 );
-                if (synced.length > 0) {
-                  setItems(synced);
-                  const excerpt = extractLrcExcerptPlainText(
-                    hit.syncedLyrics!,
-                    audio.trimStartSec,
-                    audio.trimEndSec
-                  );
-                  setLyricsInput(excerpt || hit.plainLyrics || "");
-                  setLrclibResults([]);
-                  setShowLyricsDrawer(false);
-                  setLocalActionFeedback(
-                    `Synchro LRCLIB importée (${synced.length} mots pour ${audio.trimStartSec.toFixed(1)}s → ${audio.trimEndSec.toFixed(1)}s). Cliquez « Découpage Mini IA » ou « Appliquer timings ».`
-                  );
-                } else {
-                  setLyricsInput(hit.plainLyrics || "");
-                  setLrclibResults([]);
-                }
-              }}
-              onApplySpellingOnly={() =>
-                void pushSync({
-                  applyLyricsMatch: true,
-                  groupByLyricsLines: false,
-                })
-              }
-              onApplyAndGroupLines={() =>
-                void pushSync({
-                  applyLyricsMatch: true,
-                  groupByLyricsLines: true,
-                })
-              }
-            />
-          )}
-
-          {/* Editorial Theme + Auto-Split Bar */}
-          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/[0.06] bg-black/30 px-3 py-2">
-            <div className="flex min-w-[200px] flex-1 items-center gap-2">
-              <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                Thème presse
-              </span>
-              <input
-                type="text"
-                value={editorialTheme}
-                onChange={(e) =>
-                  onUpdateEditorialPrefs({ editorialTheme: e.target.value })
-                }
-                placeholder="ex : société jeunesse économie"
-                className="w-full rounded-md border border-white/10 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-100 placeholder-zinc-600 outline-none focus:border-white/30"
-              />
-            </div>
-
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
-              <input
-                type="checkbox"
-                checked={autoSplitOnFail}
-                onChange={(e) =>
-                  onUpdateEditorialPrefs({ autoSplitOnFail: e.target.checked })
-                }
-                className="h-3.5 w-3.5 accent-[#FFE838]"
-              />
-              <span>Auto-couper si introuvable</span>
-            </label>
-          </div>
-
-          {error && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200">
-              {error}
-            </div>
-          )}
-
-          {/* Clean Timeline Rows with Visual Instrumental Silence / Gap Markers */}
-          <div className="max-h-[300px] space-y-1 overflow-y-auto pr-1">
-            {(() => {
-              const firstSelected = items.find((x) => x.selected);
-              const introGap = firstSelected
-                ? Math.max(0, firstSelected.start + syncOffsetMs / 1000)
-                : 0;
-              if (introGap >= silenceThresholdSec) {
-                return (
-                  <div className="flex items-center justify-between rounded-md border border-dashed border-sky-400/25 bg-sky-400/[0.05] px-2.5 py-1 font-mono text-[10px] text-sky-300/90">
-                    <span>
-                      ⏸ Intro instrumentale · 0.00s → {introGap.toFixed(2)}s
-                    </span>
-                    <span>
-                      {silenceMode === "fade"
-                        ? `Fond texturé (${introGap.toFixed(2)}s)`
-                        : "Plan 1 maintenu"}
-                    </span>
-                  </div>
+                setLyricsInput(excerpt || hit.plainLyrics || "");
+                setLrclibResults([]);
+                setShowLyricsDrawer(false);
+                setLocalActionFeedback(
+                  `Synchro LRCLIB importée (${synced.length} mots pour ${audio.trimStartSec.toFixed(1)} s → ${audio.trimEndSec.toFixed(1)} s).`
                 );
+              } else {
+                setLyricsInput(hit.plainLyrics || "");
+                setLrclibResults([]);
               }
-              return null;
-            })()}
+            }}
+            onApplySpellingOnly={() =>
+              void pushSync({
+                applyLyricsMatch: true,
+                groupByLyricsLines: false,
+              })
+            }
+            onApplyAndGroupLines={() =>
+              void pushSync({
+                applyLyricsMatch: true,
+                groupByLyricsLines: true,
+              })
+            }
+          />
+        )}
 
-            {items.map((item, idx) => {
-              const nextSelected = items.slice(idx + 1).find((x) => x.selected);
-              const totalDur = audio.trimmedDurationSec ?? item.end;
-              return (
-                <SyncedWordRow
-                  key={item.id}
-                  item={item}
-                  index={idx}
-                  totalCount={items.length}
-                  nextSelectedStart={nextSelected?.start ?? null}
-                  totalDurationSec={totalDur}
-                  silenceThresholdSec={silenceThresholdSec}
-                  silenceMode={silenceMode}
-                  onPlaySnippet={playWordSnippet}
-                  onUpdate={updateItem}
-                  onSplit={splitAtIndex}
-                  onMergeWithNext={mergeWithNext}
-                />
-              );
-            })}
+        {/* Editorial Theme + Auto-Split Bar */}
+        <div className="flex flex-wrap items-center gap-4 rounded-lg border border-[#efe9de]/[0.08] bg-[#161513] px-3 py-2">
+          <div className="flex min-w-[200px] flex-1 items-center gap-3">
+            <label
+              htmlFor="voxcut-editorial-theme"
+              className="shrink-0 text-xs text-[#aaa398]"
+            >
+              Thème de recherche
+            </label>
+            <input
+              id="voxcut-editorial-theme"
+              type="text"
+              value={editorialTheme}
+              onChange={(e) =>
+                onUpdateEditorialPrefs({ editorialTheme: e.target.value })
+              }
+              placeholder="ex. société jeunesse économie"
+              className="h-8 w-full rounded-md border border-[#efe9de]/[0.08] bg-[#1c1a18] px-2.5 text-xs text-[#efe9de] placeholder-[#8a847a] outline-none focus:border-[#efe9de]/[0.24]"
+            />
           </div>
 
-          <AudioTimingControls
-            syncOffsetMs={syncOffsetMs}
-            anticipationMs={anticipationMs}
-            silenceThresholdSec={silenceThresholdSec}
-            silenceMode={silenceMode}
-            volume={volume}
-            selectedCount={selectedCount}
-            highlighterColor={highlighterColor}
-            isSaving={isSaving}
-            isScraping={isScraping}
-            onChangeSyncOffsetMs={(val) => {
-              setSyncOffsetMs(val);
-              onUpdateAudioTimingLive({ syncOffsetMs: val });
-            }}
-            onChangeAnticipationMs={(val) => {
-              setAnticipationMs(val);
-              onUpdateAudioTimingLive({ highlightAnticipationMs: val });
-            }}
-            onChangeSilenceThresholdSec={(val) => {
-              setSilenceThresholdSec(val);
-              onUpdateAudioTimingLive({ silenceThresholdSec: val });
-            }}
-            onChangeSilenceMode={(mode) => {
-              setSilenceMode(mode);
-              onUpdateAudioTimingLive({ silenceMode: mode });
-            }}
-            onChangeVolume={(val) => {
-              setVolume(val);
-              onUpdateAudioTimingLive({ volume: val });
-            }}
-            onApplyTimingsOnly={() => void pushSync({ captureNow: false })}
-            onLaunchCaptures={() => void pushSync({ captureNow: true })}
-          />
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-[#aaa398]">
+            <input
+              type="checkbox"
+              checked={autoSplitOnFail}
+              onChange={(e) =>
+                onUpdateEditorialPrefs({ autoSplitOnFail: e.target.checked })
+              }
+              className="h-4 w-4 accent-[#efe9de]"
+            />
+            <span>Diviser les phrases introuvables</span>
+          </label>
         </div>
-      )}
+
+        {error && (
+          <div className="rounded-lg border border-[#e5484d]/30 bg-[#e5484d]/10 px-3 py-2 text-xs text-[#efe9de]">
+            {error}
+          </div>
+        )}
+
+        {/* Timeline Rows */}
+        <div className="max-h-[320px] space-y-1.5 overflow-y-auto pr-1">
+          {(() => {
+            const firstSelected = items.find((x) => x.selected);
+            const introGap = firstSelected
+              ? Math.max(0, firstSelected.start + syncOffsetMs / 1000)
+              : 0;
+            if (introGap >= silenceThresholdSec) {
+              return (
+                <div className="flex items-center justify-between rounded-md border border-dashed border-[#efe9de]/[0.12] bg-[#12110f] px-3 py-1.5 font-mono text-xs tabular-nums text-[#8a847a]">
+                  <span className="inline-flex items-center gap-2">
+                    <Pause className="h-3 w-3" strokeWidth={1.5} />
+                    Intro instrumentale · 0.00 s → {introGap.toFixed(2)} s
+                  </span>
+                  <span>
+                    {silenceMode === "fade"
+                      ? `Fondu sombre (${introGap.toFixed(2)} s)`
+                      : "Plan 1 maintenu"}
+                  </span>
+                </div>
+              );
+            }
+            return null;
+          })()}
+
+          {items.map((item, idx) => {
+            const nextSelected = items.slice(idx + 1).find((x) => x.selected);
+            const totalDur = audio.trimmedDurationSec ?? item.end;
+            return (
+              <SyncedWordRow
+                key={item.id}
+                item={item}
+                index={idx}
+                totalCount={items.length}
+                nextSelectedStart={nextSelected?.start ?? null}
+                totalDurationSec={totalDur}
+                silenceThresholdSec={silenceThresholdSec}
+                silenceMode={silenceMode}
+                onPlaySnippet={playWordSnippet}
+                onUpdate={updateItem}
+                onSplit={splitAtIndex}
+                onMergeWithNext={mergeWithNext}
+              />
+            );
+          })}
+        </div>
+
+        <AudioTimingControls
+          syncOffsetMs={syncOffsetMs}
+          anticipationMs={anticipationMs}
+          silenceThresholdSec={silenceThresholdSec}
+          silenceMode={silenceMode}
+          volume={volume}
+          selectedCount={selectedCount}
+          highlighterColor={highlighterColor}
+          isSaving={isSaving}
+          isScraping={isScraping}
+          onChangeSyncOffsetMs={(val) => {
+            setSyncOffsetMs(val);
+            onUpdateAudioTimingLive({ syncOffsetMs: val });
+          }}
+          onChangeAnticipationMs={(val) => {
+            setAnticipationMs(val);
+            onUpdateAudioTimingLive({ highlightAnticipationMs: val });
+          }}
+          onChangeSilenceThresholdSec={(val) => {
+            setSilenceThresholdSec(val);
+            onUpdateAudioTimingLive({ silenceThresholdSec: val });
+          }}
+          onChangeSilenceMode={(mode) => {
+            setSilenceMode(mode);
+            onUpdateAudioTimingLive({ silenceMode: mode });
+          }}
+          onChangeVolume={(val) => {
+            setVolume(val);
+            onUpdateAudioTimingLive({ volume: val });
+          }}
+          onApplyTimingsOnly={() => void pushSync({ captureNow: false })}
+          onLaunchCaptures={() => void pushSync({ captureNow: true })}
+        />
+      </div>
     </section>
   );
 }

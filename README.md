@@ -40,7 +40,7 @@
 - Réglage du rythme en **BPM** (`45–160 BPM`), du format (**`16:9` Paysage** `1920×1080` ou **`9:16` Vertical** `1080×1920` pour Reels/Shorts/TikTok), de la couleur du surligneur **Stabilo**, du grain papier 12 fps et des effets sonores (trait de marqueur + clic).
 
 ### 2. Mode Musique & Synchronisation Vocale (sans `.lrc`)
-- **Import & Audio Trimmer visuel (`wavesurfer.js`) :** import de fichiers locaux (`MP3`, `WAV`, `FLAC`, `M4A`, `OGG`) ou d'un lien audio direct, sélection précise de la plage (`début` / `fin`) sur l'onde sonore avec pré-écoute en boucle et bouton **1 clic `✨ Créer la vidéo synchronisée`** (enchaînant automatiquement découpe, synchro, Mini IA et captures).
+- **Import & Audio Trimmer visuel (`wavesurfer.js`) :** import de fichiers locaux (`MP3`, `WAV`, `FLAC`, `M4A`, `OGG`) ou d'un lien audio direct, sélection précise de la plage (`début` / `fin`) sur l'onde sonore avec pré-écoute en boucle et bouton **1 clic `Créer le montage`** (enchaînant automatiquement découpe, synchro, découpage éditorial et captures).
 - **Découpe FFmpeg + Synchronisation vocale DTW & Alignement forcé (0 mot perdu) :**
   - Découpe propre à partir de `0.0s` via les binaires `ffmpeg` / `ffprobe` embarqués par Remotion (aucune installation système requise).
   - Transcription mot-à-mot en **local sur Apple Silicon Metal (`whisper.cpp`)** utilisant l'alignement acoustique **DTW (`t_dtw`)** avec avance d'attaque (`-90 ms`), vérification stricte de durée **LRCLIB (`±6 s`)** pour ignorer les versions clip/YouTube décalées et secours automatique `lrclib-sync` (`-120 ms`) si la durée correspond.
@@ -63,7 +63,7 @@
 ### 4. Moteur Vidéo Programmatique Remotion (`30 / 60 fps` accéléré GPU)
 - Verrouillage mathématique **Match-Cut** : chaque mot/groupe surligné reste aligné au pixel près au centre focal d'un plan à l'autre.
 - **6 chorégraphies caméra variées** (`push-in`, `pull-back`, `pan-glide`, `snap-tilt`, `depth-sweep`, `stop-motion` 15 fps) + **3 styles de Stabilo organiques** (`chisel-sweep`, `double-pass`, `ink-stamp`) pour ne jamais répéter la même animation, avec sélecteur de style (`Variée / Cinéma doux / Stop-Motion / Classique`) et grain papier GPU 12 fps.
-- Prévisualisation temps réel via `@remotion/player`, presets rapides (**Docu / Dynamique / Épuré**), ajustements de cadrage par plan et **export MP4 H.264 haute vitesse (`30 fps` ou `60 fps`, `yuv420p`)** via `@remotion/renderer` avec compositing **GPU ANGLE/Metal**, encodage matériel **Apple VideoToolbox** (`hardwareAcceleration: "if-possible"`), capture de frames `jpegQuality: 95` et réutilisation du navigateur headless.
+- Prévisualisation temps réel via `@remotion/player`, presets rapides (**Documentaire / Dynamique / Sobre**), ajustements de cadrage par plan et **export MP4 H.264 haute vitesse (`30 fps` ou `60 fps`, `yuv420p`)** via `@remotion/renderer` avec compositing **GPU ANGLE/Metal**, encodage matériel **Apple VideoToolbox** (`hardwareAcceleration: "if-possible"`), capture de frames `jpegQuality: 95` et réutilisation du navigateur headless.
 
 ---
 

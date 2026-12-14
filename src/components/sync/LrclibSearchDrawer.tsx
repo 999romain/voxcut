@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Loader2, Search } from "lucide-react";
+import { Clock, Loader2, Search } from "lucide-react";
 
 export interface LrclibHit {
   id: number;
@@ -45,19 +45,19 @@ export function LrclibSearchDrawer({
   onApplyAndGroupLines,
 }: LrclibSearchDrawerProps) {
   return (
-    <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/45 p-3">
+    <div className="space-y-3 rounded-xl border border-[#efe9de]/[0.08] bg-[#161513] p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[11px] font-medium text-zinc-300">
-          Paroles exactes (corrige l&apos;orthographe Whisper / rap / noms propres)
+        <span className="text-xs font-medium text-[#efe9de]">
+          Paroles exactes de l&apos;extrait (corrige l&apos;orthographe et le rap)
         </span>
-        <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-          <span>Max mots / ligne :</span>
+        <label className="flex items-center gap-2 text-xs text-[#aaa398]">
+          <span>Mots par plan</span>
           <select
             value={maxWordsPerLine}
             onChange={(e) =>
               onChangeMaxWordsPerLine(parseInt(e.target.value, 10))
             }
-            className="rounded border border-white/10 bg-zinc-950 px-1.5 py-0.5 text-zinc-200 outline-none"
+            className="h-7 rounded-md border border-[#efe9de]/[0.08] bg-[#1c1a18] px-2 font-mono text-xs tabular-nums text-[#efe9de] outline-none"
           >
             <option value={2}>2</option>
             <option value={3}>3</option>
@@ -67,7 +67,7 @@ export function LrclibSearchDrawer({
         </label>
       </div>
 
-      <div className="flex gap-1.5">
+      <div className="flex gap-2">
         <input
           type="text"
           value={lrclibQuery}
@@ -78,50 +78,49 @@ export function LrclibSearchDrawer({
               onSearchLrclib();
             }
           }}
-          placeholder="Rechercher un titre sur LRCLIB (ex: Orelsan Basique)…"
-          className="flex-1 rounded-lg border border-white/10 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-white/25"
+          placeholder="Rechercher un titre sur LRCLIB (ex. Orelsan Basique)"
+          className="h-9 flex-1 rounded-lg border border-[#efe9de]/[0.08] bg-[#1c1a18] px-3 text-xs text-[#efe9de] placeholder-[#8a847a] outline-none focus:border-[#efe9de]/[0.24]"
         />
         <button
           type="button"
           disabled={isSearchingLyrics || !lrclibQuery.trim()}
           onClick={onSearchLrclib}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/[0.12] disabled:opacity-40"
+          className="inline-flex h-9 items-center gap-2 rounded-lg border border-[#efe9de]/[0.08] bg-[#262421] px-3 text-xs font-medium text-[#efe9de] transition-colors duration-150 hover:border-[#efe9de]/[0.2] disabled:opacity-40"
         >
           {isSearchingLyrics ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.5} />
           ) : (
-            <Search className="h-3.5 w-3.5" />
+            <Search className="h-3.5 w-3.5" strokeWidth={1.5} />
           )}
-          LRCLIB
+          Rechercher
         </button>
       </div>
 
       {lrclibResults.length > 0 && (
-        <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-white/[0.06] bg-zinc-950 p-1.5">
+        <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-[#efe9de]/[0.08] bg-[#12110f] p-2">
           {lrclibResults.map((hit) => (
             <div
               key={hit.id}
-              className="flex items-center justify-between gap-2 rounded px-2 py-1 text-xs text-zinc-300 hover:bg-white/[0.06]"
+              className="flex h-8 items-center justify-between gap-2 rounded-md px-2 text-xs text-[#aaa398] transition-colors duration-150 hover:bg-[#1c1a18]"
             >
               <button
                 type="button"
                 onClick={() => onPickPlainHit(hit)}
                 className="min-w-0 flex-1 truncate text-left"
               >
-                <span className="font-medium text-zinc-100">
+                <span className="font-medium text-[#efe9de]">
                   {hit.trackName}
                 </span>
-                <span className="ml-2 text-[11px] text-zinc-500">
-                  {hit.artistName}
-                </span>
+                <span className="ml-2 text-[#8a847a]">{hit.artistName}</span>
               </button>
               {hit.syncedLyrics && (
                 <button
                   type="button"
                   onClick={() => onPickSyncedHit(hit)}
-                  className="shrink-0 rounded border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded border border-[#4cc38a]/35 bg-[#4cc38a]/12 px-2 text-xs font-medium text-[#4cc38a] transition-colors duration-150 hover:bg-[#4cc38a]/20"
                 >
-                  ⚡ Synchro exacte
+                  <Clock className="h-3 w-3" strokeWidth={1.5} />
+                  Synchro directe
                 </button>
               )}
             </div>
@@ -133,8 +132,8 @@ export function LrclibSearchDrawer({
         rows={3}
         value={lyricsInput}
         onChange={(e) => onChangeLyrics(e.target.value)}
-        placeholder="Collez les paroles de votre extrait ici…"
-        className="w-full resize-none rounded-lg border border-white/10 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-white/30"
+        placeholder="Collez les paroles exactes de votre extrait ici"
+        className="w-full resize-none rounded-lg border border-[#efe9de]/[0.08] bg-[#1c1a18] p-3 text-xs leading-relaxed text-[#efe9de] placeholder-[#8a847a] outline-none focus:border-[#efe9de]/[0.24]"
       />
 
       <div className="flex flex-wrap justify-end gap-2">
@@ -142,17 +141,17 @@ export function LrclibSearchDrawer({
           type="button"
           disabled={isSaving || !lyricsInput.trim()}
           onClick={onApplySpellingOnly}
-          className="rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.12] disabled:opacity-40"
+          className="h-8 rounded-lg border border-[#efe9de]/[0.12] bg-[#262421] px-3 text-xs font-medium text-[#efe9de] transition-colors duration-150 hover:border-[#efe9de]/[0.24] disabled:opacity-40"
         >
-          Corriger orthographe
+          Corriger le texte
         </button>
         <button
           type="button"
           disabled={isSaving || !lyricsInput.trim()}
           onClick={onApplyAndGroupLines}
-          className="rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-40"
+          className="h-8 rounded-lg bg-[#efe9de] px-3 text-xs font-medium text-[#12110f] transition-colors duration-150 hover:bg-[#e5ddd0] disabled:opacity-40"
         >
-          Corriger &amp; Grouper par lignes
+          Corriger et grouper par lignes
         </button>
       </div>
     </div>

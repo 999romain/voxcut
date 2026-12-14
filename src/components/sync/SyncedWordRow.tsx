@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Link2, Play, Scissors } from "lucide-react";
+import { Link2, Pause, Play, Scissors } from "lucide-react";
 import type { SyncedWordItem } from "@/types/project";
 
 interface SyncedWordRowProps {
@@ -41,38 +41,42 @@ export function SyncedWordRow({
   return (
     <>
       <div
-        className={`flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1.5 transition ${
+        className={`flex min-h-10 flex-wrap items-center gap-2 rounded-lg border px-3 py-1 transition-colors duration-150 ${
           item.selected
-            ? "border-white/[0.09] bg-white/[0.03]"
-            : "border-white/[0.03] bg-black/25 opacity-40"
+            ? "border-[#efe9de]/[0.08] bg-[#161513] hover:border-[#efe9de]/[0.16]"
+            : "border-[#efe9de]/[0.04] bg-[#12110f] opacity-45"
         }`}
       >
         <input
           type="checkbox"
+          aria-label={`Inclure « ${item.word} »`}
           checked={item.selected}
           onChange={(e) => onUpdate(item.id, { selected: e.target.checked })}
-          className="h-3.5 w-3.5 cursor-pointer accent-[#FFE838]"
+          className="h-4 w-4 cursor-pointer accent-[#efe9de]"
         />
 
         <button
           type="button"
           title="Écouter ce passage"
+          aria-label={`Écouter « ${item.word} »`}
           onClick={() => onPlaySnippet(item)}
-          className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+          className="flex h-7 w-7 items-center justify-center rounded-md text-[#8a847a] transition-colors duration-150 hover:bg-[#262421] hover:text-[#efe9de]"
         >
-          <Play className="h-3 w-3" />
+          <Play className="h-3.5 w-3.5" strokeWidth={1.5} />
         </button>
 
         <input
           type="text"
+          aria-label="Texte du plan"
           value={item.word}
           onChange={(e) => onUpdate(item.id, { word: e.target.value })}
-          className="min-w-[140px] flex-1 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-medium text-zinc-100 outline-none focus:border-white/20 focus:bg-zinc-950"
+          className="h-7 min-w-[140px] flex-1 rounded-md border border-transparent bg-transparent px-2 text-[13px] font-medium text-[#efe9de] outline-none focus:border-[#efe9de]/[0.2] focus:bg-[#1c1a18]"
         />
 
-        <div className="flex items-center gap-1 font-mono text-[11px]">
+        <div className="flex items-center gap-1.5 font-mono text-xs tabular-nums">
           <input
             type="number"
+            aria-label="Début en secondes"
             step={0.05}
             min={0}
             value={item.start}
@@ -83,11 +87,12 @@ export function SyncedWordRow({
                 ...(item.end < nextStartVal ? { end: nextStartVal + 0.05 } : {}),
               });
             }}
-            className="w-15 rounded border border-white/10 bg-zinc-950 px-1.5 py-0.5 text-right text-zinc-200 outline-none focus:border-white/30"
+            className="h-7 w-[68px] rounded-md border border-[#efe9de]/[0.08] bg-[#1c1a18] px-2 text-right text-[#efe9de] outline-none [appearance:textfield] focus:border-[#efe9de]/[0.24] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
-          <span className="text-zinc-600">→</span>
+          <span className="text-[#8a847a]">→</span>
           <input
             type="number"
+            aria-label="Fin en secondes"
             step={0.05}
             min={item.start}
             value={item.end}
@@ -99,50 +104,57 @@ export function SyncedWordRow({
                 ),
               })
             }
-            className="w-15 rounded border border-white/10 bg-zinc-950 px-1.5 py-0.5 text-right text-zinc-200 outline-none focus:border-white/30"
+            className="h-7 w-[68px] rounded-md border border-[#efe9de]/[0.08] bg-[#1c1a18] px-2 text-right text-[#efe9de] outline-none [appearance:textfield] focus:border-[#efe9de]/[0.24] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
           />
           <span
-            className={`w-11 text-right text-[10px] ${
-              isFast ? "text-amber-400" : "text-emerald-400/80"
+            className={`w-12 text-right ${
+              isFast ? "text-[#e5a84d]" : "text-[#4cc38a]"
             }`}
           >
-            {vocalDur.toFixed(2)}s
+            {vocalDur.toFixed(2)} s
           </span>
         </div>
 
         <div className="flex items-center gap-1">
-          {wordCount > 1 && (
+          {wordCount > 1 ? (
             <button
               type="button"
               title="Diviser ce groupe"
+              aria-label="Diviser ce groupe"
               onClick={() => onSplit(index)}
-              className="rounded border border-white/10 bg-white/[0.04] p-1 text-zinc-300 hover:bg-white/[0.12]"
+              className="flex h-7 w-7 items-center justify-center rounded-md border border-[#efe9de]/[0.08] bg-[#1c1a18] text-[#aaa398] transition-colors duration-150 hover:border-[#efe9de]/[0.2] hover:text-[#efe9de]"
             >
-              <Scissors className="h-2.5 w-2.5" />
+              <Scissors className="h-3.5 w-3.5" strokeWidth={1.5} />
             </button>
+          ) : (
+            <span className="h-7 w-7 shrink-0" aria-hidden="true" />
           )}
-          {index < totalCount - 1 && (
+          {index < totalCount - 1 ? (
             <button
               type="button"
-              title="Fusionner avec le suivant"
+              title="Fusionner avec le plan suivant"
+              aria-label="Fusionner avec le plan suivant"
               onClick={() => onMergeWithNext(index)}
-              className="inline-flex items-center gap-0.5 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-white/[0.12]"
+              className="flex h-7 w-7 items-center justify-center rounded-md border border-[#efe9de]/[0.08] bg-[#1c1a18] text-[#aaa398] transition-colors duration-150 hover:border-[#efe9de]/[0.2] hover:text-[#efe9de]"
             >
-              <Link2 className="h-2.5 w-2.5" />+
+              <Link2 className="h-3.5 w-3.5" strokeWidth={1.5} />
             </button>
+          ) : (
+            <span className="h-7 w-7 shrink-0" aria-hidden="true" />
           )}
         </div>
       </div>
 
       {hasSilenceAfter && (
-        <div className="flex items-center justify-between rounded-md border border-dashed border-sky-400/25 bg-sky-400/[0.05] px-2.5 py-1 font-mono text-[10px] text-sky-300/90">
-          <span>
-            ⏸ {nextSelectedStart !== null ? "Pause instrumentale" : "Outro"} ·{" "}
-            {item.end.toFixed(2)}s → {nextStart.toFixed(2)}s (
-            {gapAfter.toFixed(2)}s)
+        <div className="flex items-center justify-between rounded-md border border-dashed border-[#efe9de]/[0.12] bg-[#12110f] px-3 py-1.5 font-mono text-xs tabular-nums text-[#8a847a]">
+          <span className="inline-flex items-center gap-2">
+            <Pause className="h-3 w-3" strokeWidth={1.5} />
+            {nextSelectedStart !== null ? "Pause instrumentale" : "Fin musicale"}{" "}
+            · {item.end.toFixed(2)} s → {nextStart.toFixed(2)} s (
+            {gapAfter.toFixed(2)} s)
           </span>
           <span>
-            {silenceMode === "fade" ? "Fondu texturé" : "Plan maintenu"}
+            {silenceMode === "fade" ? "Fondu sombre" : "Plan maintenu"}
           </span>
         </div>
       )}

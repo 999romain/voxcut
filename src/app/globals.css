@@ -1,20 +1,26 @@
 @import "tailwindcss";
 
+@theme inline {
+  --font-sans: var(--font-instrument-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 :root {
   color-scheme: dark;
+  --vc-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 html,
 body {
-  background-color: #09090b;
-  color: #f4f4f5;
+  background-color: #161513;
+  color: #efe9de;
   margin: 0;
   padding: 0;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* Minimal dark scrollbar */
+/* Quiet dark editorial scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -23,13 +29,21 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(239, 233, 222, 0.14);
   border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
+  background: rgba(239, 233, 222, 0.24);
 }
 
 input[type="range"] {
-  accent-color: #ffe838;
+  accent-color: #efe9de;
+  height: 4px;
+  cursor: pointer;
+}
+
+/* Consistent visible keyboard focus ring inside palette */
+:where(button, a, input, select, textarea, [role="button"]):focus-visible {
+  outline: 2px solid rgba(239, 233, 222, 0.45);
+  outline-offset: 2px;
 }

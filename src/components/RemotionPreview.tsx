@@ -80,7 +80,7 @@ export const RemotionPreview = React.memo(
       return (
         <div className="relative flex w-full items-center justify-center">
           <div
-            className={`relative overflow-hidden rounded-xl border border-white/10 bg-black shadow-2xl shadow-black/70 transition-all duration-300 ${
+            className={`relative overflow-hidden rounded-xl border border-[#efe9de]/[0.1] bg-[#0e0d0c] ${
               isPortrait ? "w-full max-w-[330px]" : "w-full max-w-[920px]"
             }`}
             style={{

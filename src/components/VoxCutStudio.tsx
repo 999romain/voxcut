@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Loader2 } from "lucide-react";
+import { CheckCircle2, Film, Loader2, SlidersHorizontal } from "lucide-react";
 import { tokenizeInput } from "@/lib/scraper/tokenizer";
 import {
   DEFAULT_SETTINGS,
@@ -44,7 +44,7 @@ export function VoxCutStudio() {
   );
   const [showCrosshair, setShowCrosshair] = useState(false);
   const [showAdvancedSidebar, setShowAdvancedSidebar] = useState(false);
-  const [showSyncDrawer, setShowSyncDrawer] = useState(false);
+  const [workspaceTab, setWorkspaceTab] = useState<"plans" | "sync">("plans");
   const [showActivityLog, setShowActivityLog] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -103,11 +103,12 @@ export function VoxCutStudio() {
           setInputText(latest.inputText);
           setSettings(latest.settings);
           setSelectedWordId(latest.words[0]?.id ?? null);
-          // Open sync editor automatically only if transcribed but not yet captured
-          setShowSyncDrawer(
+          setWorkspaceTab(
             latest.mode === "audio" &&
               (latest.syncedWords?.length ?? 0) > 0 &&
               latest.words.length === 0
+              ? "sync"
+              : "plans"
           );
         }
       } catch {
@@ -259,6 +260,7 @@ export function VoxCutStudio() {
       setProject(data.project);
       setStudioMode("text");
       setSelectedWordId(data.project.words[0]?.id ?? null);
+      setWorkspaceTab("plans");
       setRecentProjects((prev) => [
         data.project!,
         ...prev.filter((p) => p.id !== data.project!.id).slice(0, 11),
@@ -279,7 +281,7 @@ export function VoxCutStudio() {
       setStudioMode("audio");
       setSettings(next.settings);
       setSelectedWordId(null);
-      setShowSyncDrawer(false);
+      setWorkspaceTab("plans");
       setRecentProjects((prev) => [
         next,
         ...prev.filter((p) => p.id !== next.id).slice(0, 11),
@@ -365,9 +367,9 @@ export function VoxCutStudio() {
     );
     if (next.words.length > 0) {
       setSelectedWordId((cur) => cur ?? next.words[0]?.id ?? null);
+      setWorkspaceTab("plans");
     } else if ((next.syncedWords?.length ?? 0) > 0) {
-      // Manual transcribe-only mode: open sync editor so user sees extracted words immediately
-      setShowSyncDrawer(true);
+      setWorkspaceTab("sync");
     }
   }, []);
 
@@ -696,15 +698,20 @@ export function VoxCutStudio() {
     setInputText(found.inputText);
     setSettings(found.settings);
     setSelectedWordId(found.words[0]?.id ?? null);
-    setShowSyncDrawer(
+    setWorkspaceTab(
       found.mode === "audio" &&
         (found.syncedWords?.length ?? 0) > 0 &&
         found.words.length === 0
+        ? "sync"
+        : "plans"
     );
   }, []);
 
+  const effectiveTab: "plans" | "sync" =
+    workspaceTab === "sync" && hasAudioWords ? "sync" : "plans";
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#09090b] text-zinc-100">
+    <div className="flex min-h-screen flex-col bg-[#161513] text-[#efe9de]">
       <StudioHeader
         project={project}
         recentProjects={recentProjects}
@@ -724,19 +731,19 @@ export function VoxCutStudio() {
       />
 
       {errorBanner && (
-        <div className="border-b border-red-500/30 bg-red-500/10 px-5 py-2.5 text-xs text-red-200">
+        <div className="border-b border-[#e5484d]/30 bg-[#e5484d]/10 px-6 py-2.5 text-xs text-[#f4a5a8]">
           {errorBanner}
         </div>
       )}
 
       {project?.render.status === "error" && project.render.error && (
-        <div className="border-b border-red-500/30 bg-red-500/10 px-5 py-2.5 text-xs text-red-200">
+        <div className="border-b border-[#e5484d]/30 bg-[#e5484d]/10 px-6 py-2.5 text-xs text-[#f4a5a8]">
           Erreur d&apos;export MP4 : {project.render.error}
         </div>
       )}
 
       {/* Main Studio Grid */}
-      <div className="grid flex-1 grid-cols-1 lg:grid-cols-[370px_1fr]">
+      <div className="grid flex-1 grid-cols-1 lg:grid-cols-[348px_1fr]">
         <StudioSidebar
           studioMode={studioMode}
           onChangeMode={setStudioMode}
@@ -764,24 +771,28 @@ export function VoxCutStudio() {
           onAudioProjectUpdated={handleAudioProjectUpdated}
         />
 
-        {/* Main Stage: Player + Live Playhead Word Strip + Expandable Sync Editor + Filmstrip */}
-        <main className="flex flex-col gap-5 p-5 lg:p-6">
+        {/* Main Stage */}
+        <main className="flex flex-col gap-6 p-4 lg:p-6">
           {/* Live Progress Banner while scraping */}
           {isScraping && project && (
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-amber-300/25 bg-amber-300/[0.07] px-4 py-2.5 text-xs text-amber-100">
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-[#efe9de]/[0.1] bg-[#1c1a18] px-4 py-3 text-xs text-[#efe9de]">
               <div className="flex items-center gap-2.5">
-                <Loader2 className="h-4 w-4 animate-spin text-amber-300" />
+                <Loader2
+                  className="h-4 w-4 shrink-0 animate-spin"
+                  style={{ color: settings.highlighterColor }}
+                  strokeWidth={1.75}
+                />
                 <span>
-                  Création des plans presse HD en cours (
-                  <strong>
-                    {readyWords.length} / {project.words.length}
+                  Capture des articles de presse en cours{" "}
+                  <strong className="font-mono font-medium tabular-nums">
+                    {readyWords.length}/{project.words.length}
                   </strong>
-                  )… L&apos;aperçu se met à jour en direct.
+                  {" — "}l&apos;aperçu se met à jour au fil des plans.
                 </span>
               </div>
-              <div className="hidden h-1.5 w-32 overflow-hidden rounded-full bg-black/40 sm:block">
+              <div className="hidden h-1 w-32 overflow-hidden rounded-full bg-[#262421] sm:block">
                 <div
-                  className="h-full rounded-full transition-all duration-300"
+                  className="h-full rounded-full transition-[width] duration-300"
                   style={{
                     width: `${Math.round(
                       (readyWords.length / Math.max(1, project.words.length)) *
@@ -794,93 +805,209 @@ export function VoxCutStudio() {
             </div>
           )}
 
-          {/* Hero Remotion Player Stage */}
-          <section className="flex flex-col items-center gap-4 rounded-2xl border border-white/[0.07] bg-[radial-gradient(circle_at_top,_rgba(255,255,255,0.045),_transparent_65%)] p-4 lg:p-6">
-            <RemotionPreview
-              ref={previewRef}
-              words={project?.words ?? []}
-              settings={settings}
-              mode={effectiveMode}
-              audio={project?.audio}
-              showCrosshair={showCrosshair}
-              onFrameChange={handlePlayerFrameChange}
-            />
+          {/* Hero Preview Stage */}
+          <section className="flex flex-col items-center gap-4 rounded-2xl border border-[#efe9de]/[0.08] bg-[#1c1a18] p-4 lg:p-6">
+            {project ? (
+              <>
+                <RemotionPreview
+                  ref={previewRef}
+                  words={project.words}
+                  settings={settings}
+                  mode={effectiveMode}
+                  audio={project.audio}
+                  showCrosshair={showCrosshair}
+                  onFrameChange={handlePlayerFrameChange}
+                />
 
-            <PlaybackCueBar
-              readyWords={readyWords}
-              activePlaybackWordId={activePlaybackWordId}
-              selectedWordId={selectedWord?.id ?? null}
-              effectiveMode={effectiveMode}
-              highlighterColor={settings.highlighterColor}
-              hasAudioWords={hasAudioWords}
-              showSyncDrawer={showSyncDrawer}
-              onSelectWord={handleSelectWord}
-              onToggleSyncDrawer={() => setShowSyncDrawer((v) => !v)}
-            />
+                <PlaybackCueBar
+                  readyWords={readyWords}
+                  activePlaybackWordId={activePlaybackWordId}
+                  selectedWordId={selectedWord?.id ?? null}
+                  effectiveMode={effectiveMode}
+                  highlighterColor={settings.highlighterColor}
+                  onSelectWord={(wordId) => {
+                    setWorkspaceTab("plans");
+                    handleSelectWord(wordId);
+                  }}
+                />
+              </>
+            ) : (
+              <div className="flex w-full max-w-2xl flex-col gap-6 py-8">
+                <div className="space-y-2">
+                  <h1 className="text-xl font-semibold tracking-tight text-[#efe9de]">
+                    Montage presse synchronisé
+                  </h1>
+                  <p className="text-sm leading-relaxed text-[#aaa398]">
+                    VoxCut recherche chaque mot dans de vrais articles de presse,
+                    capture la ligne en haute définition et aligne le surlignage
+                    au même point focal d&apos;un plan à l&apos;autre.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-[#efe9de]/[0.08] bg-[#161513] p-4">
+                    <span className="font-mono text-xs text-[#8a847a] tabular-nums">
+                      01
+                    </span>
+                    <p className="mt-2 text-sm font-medium text-[#efe9de]">
+                      Choisir une source
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-[#8a847a]">
+                      Écrivez une phrase ou importez un extrait audio à gauche.
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#efe9de]/[0.08] bg-[#161513] p-4">
+                    <span className="font-mono text-xs text-[#8a847a] tabular-nums">
+                      02
+                    </span>
+                    <p className="mt-2 text-sm font-medium text-[#efe9de]">
+                      Ajuster les plans
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-[#8a847a]">
+                      Recadrez un plan, changez d&apos;article ou affinez les
+                      paroles.
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-[#efe9de]/[0.08] bg-[#161513] p-4">
+                    <span className="font-mono text-xs text-[#8a847a] tabular-nums">
+                      03
+                    </span>
+                    <p className="mt-2 text-sm font-medium text-[#efe9de]">
+                      Exporter en MP4
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed text-[#8a847a]">
+                      Téléchargez la vidéo finale en 16:9 ou 9:16 jusqu&apos;à
+                      60 fps.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </section>
 
-          {/* Expandable Step 2: Synced Words & Mini IA Editor */}
-          {hasAudioWords &&
-            showSyncDrawer &&
-            project?.audio &&
-            project.syncedWords && (
-              <SyncedWordsEditor
-                projectId={project.id}
-                audio={project.audio}
-                syncedWords={project.syncedWords}
-                rawSyncedWords={project.rawSyncedWords}
-                aiPlan={project.aiPlan}
-                editorialTheme={settings.editorialTheme ?? ""}
-                autoSplitOnFail={settings.autoSplitOnFail ?? true}
-                highlighterColor={settings.highlighterColor}
-                isScraping={Boolean(isScraping)}
-                hasReadyCaptures={readyWords.length > 0}
-                onUpdateAudioTimingLive={handleUpdateAudioTimingLive}
-                onUpdateEditorialPrefs={(patch) => updateSettings(patch)}
-                onProjectUpdated={handleAudioProjectUpdated}
-              />
-            )}
-
-          {/* Filmstrip of Captured Sequences */}
-          {project && project.words.length > 0 && (
+          {/* Step 2 Workspace: Clear Tabs for Plans & Audio Sync */}
+          {project && (project.words.length > 0 || hasAudioWords) && (
             <section className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
-                    Plans de la vidéo
-                  </h2>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-zinc-400">
-                    {readyWords.length === project.words.length && !isScraping && (
-                      <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#efe9de]/[0.08]">
+                <div className="flex items-center gap-6">
+                  <button
+                    type="button"
+                    onClick={() => setWorkspaceTab("plans")}
+                    className={`relative inline-flex items-center gap-2 pb-3 text-sm font-medium transition-colors ${
+                      effectiveTab === "plans"
+                        ? "text-[#efe9de]"
+                        : "text-[#8a847a] hover:text-[#efe9de]"
+                    }`}
+                  >
+                    <Film className="h-4 w-4" strokeWidth={1.5} />
+                    <span>Plans de la vidéo</span>
+                    <span className="inline-flex items-center gap-1 rounded-md bg-[#262421] px-1.5 py-0.5 font-mono text-[11px] text-[#aaa398] tabular-nums">
+                      {readyWords.length === project.words.length &&
+                        project.words.length > 0 &&
+                        !isScraping && (
+                          <CheckCircle2
+                            className="h-3 w-3 text-[#4cc38a]"
+                            strokeWidth={1.75}
+                          />
+                        )}
+                      {readyWords.length}/{project.words.length}
+                    </span>
+                    {effectiveTab === "plans" && (
+                      <span
+                        className="absolute inset-x-0 bottom-0 h-[2px] rounded-full"
+                        style={{ backgroundColor: settings.highlighterColor }}
+                      />
                     )}
-                    {readyWords.length} / {project.words.length} prêts
-                  </span>
+                  </button>
+
+                  {hasAudioWords && (
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceTab("sync")}
+                      className={`relative inline-flex items-center gap-2 pb-3 text-sm font-medium transition-colors ${
+                        effectiveTab === "sync"
+                          ? "text-[#efe9de]"
+                          : "text-[#8a847a] hover:text-[#efe9de]"
+                      }`}
+                    >
+                      <SlidersHorizontal className="h-4 w-4" strokeWidth={1.5} />
+                      <span>Paroles et synchro</span>
+                      <span className="rounded-md bg-[#262421] px-1.5 py-0.5 font-mono text-[11px] text-[#aaa398] tabular-nums">
+                        {project.syncedWords?.length ?? 0}
+                      </span>
+                      {effectiveTab === "sync" && (
+                        <span
+                          className="absolute inset-x-0 bottom-0 h-[2px] rounded-full"
+                          style={{ backgroundColor: settings.highlighterColor }}
+                        />
+                      )}
+                    </button>
+                  )}
                 </div>
-                <span className="text-[11px] text-zinc-500">
-                  Cliquez sur un plan pour recadrer ou changer d&apos;article
-                </span>
+
+                {effectiveTab === "plans" && project.words.length > 0 && (
+                  <span className="pb-3 text-xs text-[#8a847a]">
+                    Sélectionnez un plan pour le recadrer ou changer d&apos;article
+                  </span>
+                )}
               </div>
 
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-                {project.words.map((word) => (
-                  <WordFilmstripCard
-                    key={word.id}
-                    word={word}
-                    selected={selectedWord?.id === word.id}
-                    highlighterColor={settings.highlighterColor}
-                    onSelect={handleSelectWord}
-                    onRegenerate={handleCardRegenerate}
-                  />
-                ))}
-              </div>
-
-              {selectedWord && (
-                <WordInspector
-                  word={selectedWord}
+              {effectiveTab === "sync" &&
+              hasAudioWords &&
+              project.audio &&
+              project.syncedWords ? (
+                <SyncedWordsEditor
+                  projectId={project.id}
+                  audio={project.audio}
+                  syncedWords={project.syncedWords}
+                  rawSyncedWords={project.rawSyncedWords}
+                  aiPlan={project.aiPlan}
+                  editorialTheme={settings.editorialTheme ?? ""}
+                  autoSplitOnFail={settings.autoSplitOnFail ?? true}
                   highlighterColor={settings.highlighterColor}
-                  onUpdateFraming={handleUpdateFraming}
-                  onRegenerate={handleRegenerateWord}
+                  isScraping={Boolean(isScraping)}
+                  onUpdateAudioTimingLive={handleUpdateAudioTimingLive}
+                  onUpdateEditorialPrefs={(patch) => updateSettings(patch)}
+                  onProjectUpdated={handleAudioProjectUpdated}
                 />
+              ) : (
+                <div className="space-y-4">
+                  {project.words.length > 0 ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
+                        {project.words.map((word) => (
+                          <WordFilmstripCard
+                            key={word.id}
+                            word={word}
+                            selected={selectedWord?.id === word.id}
+                            highlighterColor={settings.highlighterColor}
+                            onSelect={handleSelectWord}
+                            onRegenerate={handleCardRegenerate}
+                          />
+                        ))}
+                      </div>
+
+                      {selectedWord && (
+                        <WordInspector
+                          word={selectedWord}
+                          highlighterColor={settings.highlighterColor}
+                          onUpdateFraming={handleUpdateFraming}
+                          onRegenerate={handleRegenerateWord}
+                        />
+                      )}
+                    </>
+                  ) : (
+                    <div className="rounded-xl border border-[#efe9de]/[0.08] bg-[#1c1a18] p-6 text-center">
+                      <p className="text-sm text-[#efe9de]">
+                        Aucun plan capturé pour le moment
+                      </p>
+                      <p className="mt-1 text-xs text-[#8a847a]">
+                        Ouvrez l&apos;onglet « Paroles et synchro » pour lancer la
+                        capture des plans sélectionnés.
+                      </p>
+                    </div>
+                  )}
+                </div>
               )}
             </section>
           )}
