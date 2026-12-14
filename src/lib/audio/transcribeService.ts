@@ -250,9 +250,9 @@ async function transcribeViaCloudApi(params: {
   if (language && language !== "auto") {
     form.append("language", language);
   }
-  if (referenceLyrics?.trim()) {
-    form.append("prompt", referenceLyrics.trim().slice(0, 450));
-  }
+  // Use a short neutral style prompt (never feed full target lyrics, which can cause
+  // Whisper to skip opening lines or anchor to the wrong verse of a full song)
+  form.append("prompt", buildSafeWhisperPrompt(language));
 
   const endpoint =
     provider === "groq"
@@ -351,7 +351,10 @@ async function fallbackPlainWhisperText(
   clipDurationSec: number
 ): Promise<SyncedWordItem[]> {
   try {
-    const mainBin = path.join(WHISPER_DIR, "main");
+    const mainBin = path.join(
+      WHISPER_DIR,
+      process.platform === "win32" ? "main.exe" : "main"
+    );
     const modelPath = path.join(WHISPER_DIR, `ggml-${model}.bin`);
     const args = [
       "-m",
@@ -394,7 +397,8 @@ async function fallbackPlainWhisperText(
     });
 
     return finalizeWordList(distributed, clipDurationSec);
-  } catch {
+  } catch (err) {
+    console.warn("[VoxCut Audio] Échec du fallback whisper.cpp sans timestamps :", err);
     return [];
   }
 }
@@ -414,7 +418,6 @@ async function transcribeViaLocalWhisperCpp(params: {
   audioPath: string;
   language?: string;
   referenceLyrics?: string;
-  promptHint?: string;
   clipDurationSec: number;
   skipNoTimestampFallback?: boolean;
 }): Promise<TranscribeResult> {
@@ -422,7 +425,6 @@ async function transcribeViaLocalWhisperCpp(params: {
     audioPath,
     language,
     referenceLyrics,
-    promptHint,
     clipDurationSec,
     skipNoTimestampFallback = false,
   } = params;
@@ -444,16 +446,33 @@ async function transcribeViaLocalWhisperCpp(params: {
     `[VoxCut Audio] Transcription locale whisper.cpp (${model}, lang=${whisperLang ?? "auto"})...`
   );
 
-  const whisperCppOutput = await transcribe({
-    inputPath: path.resolve(audioPath),
-    whisperPath: WHISPER_DIR,
-    whisperCppVersion: WHISPER_CPP_VERSION,
-    model,
-    tokenLevelTimestamps: true,
-    splitOnWord: true,
-    language: whisperLang,
-    additionalArgs,
-    printOutput: false,
+  const WHISPER_TIMEOUT_MS = 45000;
+  let whisperTimer: ReturnType<typeof setTimeout> | undefined;
+  const whisperCppOutput = await Promise.race([
+    transcribe({
+      inputPath: path.resolve(audioPath),
+      whisperPath: WHISPER_DIR,
+      whisperCppVersion: WHISPER_CPP_VERSION,
+      model,
+      tokenLevelTimestamps: true,
+      splitOnWord: true,
+      language: whisperLang,
+      additionalArgs,
+      printOutput: false,
+    }),
+    new Promise<never>((_, reject) => {
+      whisperTimer = setTimeout(
+        () =>
+          reject(
+            new Error(
+              "Délai dépassé (45s) lors de la transcription locale whisper.cpp."
+            )
+          ),
+        WHISPER_TIMEOUT_MS
+      );
+    }),
+  ]).finally(() => {
+    if (whisperTimer) clearTimeout(whisperTimer);
   });
 
   const { captions } = toCaptions({ whisperCppOutput });
@@ -699,7 +718,6 @@ export async function transcribeAudioWords(params: {
       audioPath: whisperWavPath,
       language,
       referenceLyrics: effectiveLyrics,
-      promptHint: lrclibDurationMatched ? lrclibExcerptText : undefined,
       clipDurationSec,
       skipNoTimestampFallback: allowLrclibRescue,
     });

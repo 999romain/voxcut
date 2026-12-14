@@ -7,6 +7,7 @@ import {
   type WordCapture,
 } from "@/types/project";
 import { captureWordFromWeb } from "./captureService";
+import { trackProjectCapture } from "./captureTracker";
 import { detectLanguage, tokenizeInput } from "./tokenizer";
 import {
   buildCaptureAssetUrl,
@@ -76,11 +77,15 @@ async function processSingleWord(
       w.sourceUrl = result.sourceUrl;
       w.sourceTitle = result.sourceTitle;
       w.sourceDomain = result.sourceDomain;
+      w.isSyntheticFallback = result.isSyntheticFallback;
       w.contextSnippet = result.contextSnippet;
       w.triedUrls = result.triedUrls;
       w.capturedAt = result.capturedAt;
       if (options?.customQuery) {
         w.query = options.customQuery;
+      }
+      if (p.render.status === "done") {
+        p.render = { status: "idle", progress: 0 };
       }
       p.status = computeProjectStatus(p.words);
     });
@@ -106,7 +111,10 @@ export async function createAndStartProject(
     ...partialSettings,
   };
 
-  const tokens = tokenizeInput(inputText, settings.tokenMode).slice(0, 24);
+  const MAX_TEXT_WORDS = 24;
+  const allTokens = tokenizeInput(inputText, settings.tokenMode);
+  const tokens = allTokens.slice(0, MAX_TEXT_WORDS);
+  const wasTruncated = allTokens.length > MAX_TEXT_WORDS;
   if (tokens.length === 0) {
     throw new Error("Veuillez saisir au moins un mot ou une phrase.");
   }
@@ -129,6 +137,16 @@ export async function createAndStartProject(
     inputText: inputText.trim(),
     settings,
     words,
+    activityLog: wasTruncated
+      ? [
+          {
+            id: `log_trunc_${Date.now().toString(36)}`,
+            at: now,
+            kind: "info",
+            message: `Texte limité aux ${MAX_TEXT_WORDS} premiers plans (${allTokens.length - MAX_TEXT_WORDS} mots ignorés).`,
+          },
+        ]
+      : [],
     status: "processing",
     render: { status: "idle", progress: 0 },
     createdAt: now,
@@ -137,9 +155,10 @@ export async function createAndStartProject(
 
   await saveProject(project);
 
-  // Fire-and-forget capture pipeline (bounded internally by captureQueue semaphore)
-  void Promise.allSettled(
-    words.map((w) => processSingleWord(projectId, w.id))
+  // Fire-and-forget capture pipeline (bounded internally by captureQueue semaphore & tracked for orphan recovery)
+  void trackProjectCapture(
+    projectId,
+    Promise.allSettled(words.map((w) => processSingleWord(projectId, w.id)))
   );
 
   return project;
@@ -163,14 +182,20 @@ export async function regenerateWordCapture(
     w.status = "pending";
     w.error = undefined;
     p.status = "processing";
+    if (p.render.status === "done") {
+      p.render = { status: "idle", progress: 0 };
+    }
   });
 
   if (!updated) return null;
 
-  void processSingleWord(projectId, wordId, {
-    customQuery: options?.customQuery,
-    customUrl: options?.customUrl,
-  });
+  void trackProjectCapture(
+    projectId,
+    processSingleWord(projectId, wordId, {
+      customQuery: options?.customQuery,
+      customUrl: options?.customUrl,
+    })
+  );
 
   return updated;
 }

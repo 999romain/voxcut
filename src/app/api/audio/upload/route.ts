@@ -2,12 +2,18 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { probeAudioDuration } from "@/lib/audio/ffmpeg";
+import {
+  fetchPublicBinaryWithLimit,
+  verifyMutationRequest,
+} from "@/lib/security/httpGuards";
 import {
   buildAudioAssetUrl,
   getAudioDir,
   saveProject,
 } from "@/lib/storage/projectStore";
+import { PartialProjectSettingsSchema } from "@/lib/validation/schemas";
 import {
   DEFAULT_SETTINGS,
   type ProjectData,
@@ -19,6 +25,11 @@ export const dynamic = "force-dynamic";
 
 const ALLOWED_EXTS = new Set([".mp3", ".wav", ".flac", ".m4a", ".aac", ".ogg", ".webm"]);
 const MAX_AUDIO_BYTES = 80 * 1024 * 1024; // 80 MB
+
+const RemoteAudioBodySchema = z.object({
+  audioUrl: z.string().trim().min(1, "Veuillez fournir une URL audio directe.").max(2048),
+  settings: PartialProjectSettingsSchema.optional(),
+});
 
 function inferAudioExtension(filenameOrUrl: string, mimeType?: string): string {
   const clean = filenameOrUrl.split("?")[0].split("#")[0];
@@ -37,21 +48,37 @@ function inferAudioExtension(filenameOrUrl: string, mimeType?: string): string {
 }
 
 export async function POST(request: Request) {
+  const guardError = verifyMutationRequest(request);
+  if (guardError) return guardError;
+
   try {
-    const contentType = request.headers.get("content-type") || "";
+    const contentType = (request.headers.get("content-type") || "").toLowerCase();
     let audioBuffer: Buffer;
     let originalName = "piste-audio.mp3";
     let ext = ".mp3";
     let partialSettings: Partial<ProjectSettings> = {};
 
     if (contentType.includes("multipart/form-data")) {
+      const contentLength = Number(request.headers.get("content-length") || 0);
+      if (Number.isFinite(contentLength) && contentLength > MAX_AUDIO_BYTES + 2 * 1024 * 1024) {
+        return NextResponse.json(
+          { error: "Le fichier audio doit faire 80 Mo maximum." },
+          { status: 413 }
+        );
+      }
+
       const formData = await request.formData();
       const file = formData.get("file");
       const rawSettings = formData.get("settings");
 
       if (typeof rawSettings === "string" && rawSettings.trim()) {
         try {
-          partialSettings = JSON.parse(rawSettings) as Partial<ProjectSettings>;
+          const parsedSettings = PartialProjectSettingsSchema.safeParse(
+            JSON.parse(rawSettings)
+          );
+          if (parsedSettings.success) {
+            partialSettings = parsedSettings.data;
+          }
         } catch {
           // Ignore malformed settings JSON
         }
@@ -70,49 +97,35 @@ export async function POST(request: Request) {
         );
       }
 
-      originalName = file.name || originalName;
+      originalName = path.basename(file.name || originalName);
       ext = inferAudioExtension(originalName, file.type);
       audioBuffer = Buffer.from(await file.arrayBuffer());
-    } else {
-      const body = (await request.json()) as {
-        audioUrl?: string;
-        settings?: Partial<ProjectSettings>;
-      };
-      if (!body.audioUrl?.trim()) {
+    } else if (contentType.includes("application/json")) {
+      const rawBody = await request.json();
+      const parsedBody = RemoteAudioBodySchema.safeParse(rawBody);
+      if (!parsedBody.success) {
         return NextResponse.json(
-          { error: "Veuillez fournir une URL audio directe." },
+          { error: parsedBody.error.issues[0]?.message || "Requête invalide." },
           { status: 400 }
         );
       }
-      partialSettings = body.settings ?? {};
 
-      let parsedUrl: URL;
+      partialSettings = parsedBody.data.settings ?? {};
+
+      let downloaded: { buffer: Buffer; contentType: string; finalUrl: URL };
       try {
-        parsedUrl = new URL(body.audioUrl.trim());
-        if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-          throw new Error("invalid protocol");
-        }
-      } catch {
-        return NextResponse.json(
-          { error: "URL audio invalide (http:// ou https:// requis)." },
-          { status: 400 }
-        );
+        downloaded = await fetchPublicBinaryWithLimit(parsedBody.data.audioUrl, {
+          maxBytes: MAX_AUDIO_BYTES,
+          maxRedirects: 4,
+          timeoutMs: 25000,
+        });
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : "Impossible de télécharger l'audio distant.";
+        return NextResponse.json({ error: msg }, { status: 400 });
       }
 
-      const res = await fetch(parsedUrl.toString(), {
-        headers: {
-          "User-Agent": "Mozilla/5.0 VoxCutAudioFetcher/1.0",
-        },
-        signal: AbortSignal.timeout(25000),
-      });
-      if (!res.ok) {
-        return NextResponse.json(
-          { error: `Impossible de télécharger l'audio (HTTP ${res.status}).` },
-          { status: 400 }
-        );
-      }
-      const resContentType = res.headers.get("content-type") || "";
-      if (resContentType.includes("text/html")) {
+      if (downloaded.contentType.toLowerCase().includes("text/html")) {
         return NextResponse.json(
           {
             error:
@@ -122,17 +135,14 @@ export async function POST(request: Request) {
         );
       }
 
-      const arrBuf = await res.arrayBuffer();
-      if (arrBuf.byteLength === 0 || arrBuf.byteLength > MAX_AUDIO_BYTES) {
-        return NextResponse.json(
-          { error: "Fichier audio distant vide ou supérieur à 80 Mo." },
-          { status: 400 }
-        );
-      }
-
-      originalName = path.basename(parsedUrl.pathname) || "remote-audio.mp3";
-      ext = inferAudioExtension(parsedUrl.toString(), resContentType);
-      audioBuffer = Buffer.from(arrBuf);
+      originalName = path.basename(downloaded.finalUrl.pathname) || "remote-audio.mp3";
+      ext = inferAudioExtension(downloaded.finalUrl.toString(), downloaded.contentType);
+      audioBuffer = downloaded.buffer;
+    } else {
+      return NextResponse.json(
+        { error: "Content-Type multipart/form-data ou application/json requis." },
+        { status: 415 }
+      );
     }
 
     const projectId = `proj_${Date.now().toString(36)}_${crypto.randomBytes(3).toString("hex")}`;

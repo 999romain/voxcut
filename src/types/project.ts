@@ -66,6 +66,8 @@ export interface WordCapture {
   sourceUrl?: string;
   sourceTitle?: string;
   sourceDomain?: string;
+  /** True when no real web press article matched and a local typographic card was generated */
+  isSyntheticFallback?: boolean;
   /** Paragraph snippet around the highlighted word */
   contextSnippet?: string;
   /** URLs already attempted so regeneration fetches fresh articles */
@@ -128,7 +130,7 @@ export interface ProjectSettings {
   format: VideoFormat;
   /** Output framerate: 60fps (ultra-fluid) or 30fps (2x faster MP4 export) */
   fps?: VideoFps;
-  /** Cuts per minute (40 - 180 BPM; e.g. 90 BPM = 0.67s per word) */
+  /** Cuts per minute (45 - 160 BPM; e.g. 85 BPM = 0.71s per word) */
   bpm: number;
   /** Hex color for the Stabilo highlighter */
   highlighterColor: string;

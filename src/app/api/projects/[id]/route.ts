@@ -1,31 +1,20 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { isRenderActiveInProcess } from "@/lib/remotion/renderService";
-import { loadProject, mutateProject } from "@/lib/storage/projectStore";
+import { isCaptureActiveInProcess } from "@/lib/scraper/captureTracker";
+import { verifyMutationRequest } from "@/lib/security/httpGuards";
+import {
+  deleteProject,
+  loadProject,
+  mutateProject,
+} from "@/lib/storage/projectStore";
+import { PartialProjectSettingsSchema } from "@/lib/validation/schemas";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const UpdateSettingsSchema = z.object({
-  settings: z
-    .object({
-      format: z.enum(["16:9", "9:16"]).optional(),
-      fps: z.union([z.literal(30), z.literal(60)]).optional(),
-      bpm: z.number().min(30).max(200).optional(),
-      highlighterColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-      highlighterOpacity: z.number().min(0.25).max(1).optional(),
-      paperGrain: z.boolean().optional(),
-      soundDesign: z.boolean().optional(),
-      showSourceBadge: z.boolean().optional(),
-      cameraIntensity: z.number().min(0).max(1).optional(),
-      animationStyle: z
-        .enum(["varied", "smooth", "stop-motion", "classic"])
-        .optional(),
-      tokenMode: z.enum(["smart", "words", "lines"]).optional(),
-      editorialTheme: z.string().max(160).optional(),
-      autoSplitOnFail: z.boolean().optional(),
-    })
-    .optional(),
+  settings: PartialProjectSettingsSchema.optional(),
 });
 
 export async function GET(
@@ -38,17 +27,52 @@ export async function GET(
     return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
   }
 
-  // Recover orphaned render state after a dev hot-reload or server restart
-  if (
+  const hasOrphanedRender =
     (project.render.status === "bundling" ||
       project.render.status === "rendering") &&
-    !isRenderActiveInProcess(id)
-  ) {
+    !isRenderActiveInProcess(id);
+
+  const hasOrphanedCaptures =
+    (project.status === "processing" ||
+      project.words.some(
+        (w) =>
+          w.status === "pending" ||
+          w.status === "searching" ||
+          w.status === "capturing"
+      )) &&
+    !isCaptureActiveInProcess(id);
+
+  // Recover orphaned render or capture jobs after a dev hot-reload or server restart
+  if (hasOrphanedRender || hasOrphanedCaptures) {
     const recovered = await mutateProject(id, (p) => {
-      p.render = {
-        status: "idle",
-        progress: 0,
-      };
+      if (hasOrphanedRender) {
+        p.render = {
+          status: "idle",
+          progress: 0,
+        };
+      }
+      if (hasOrphanedCaptures) {
+        for (const w of p.words) {
+          if (
+            w.status === "pending" ||
+            w.status === "searching" ||
+            w.status === "capturing"
+          ) {
+            w.status = "error";
+            w.error =
+              "Capture interrompue (redémarrage serveur) — cliquez pour relancer.";
+          }
+        }
+        const readyCount = p.words.filter((w) => w.status === "ready").length;
+        p.status =
+          p.words.length === 0
+            ? "idle"
+            : readyCount === p.words.length
+              ? "ready"
+              : readyCount > 0
+                ? "partial"
+                : "error";
+      }
     });
     if (recovered) project = recovered;
   }
@@ -60,12 +84,18 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const guardError = verifyMutationRequest(request, { requireJson: true });
+  if (guardError) return guardError;
+
   try {
     const { id } = await context.params;
     const body = await request.json();
     const parsed = UpdateSettingsSchema.safeParse(body);
     if (!parsed.success) {
-      return NextResponse.json({ error: "Paramètres invalides." }, { status: 400 });
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Paramètres invalides." },
+        { status: 400 }
+      );
     }
 
     const updated = await mutateProject(id, (p) => {
@@ -74,6 +104,9 @@ export async function PATCH(
           ...p.settings,
           ...parsed.data.settings,
         };
+        if (p.render.status === "done") {
+          p.render = { status: "idle", progress: 0 };
+        }
       }
     });
 
@@ -85,5 +118,33 @@ export async function PATCH(
     const message =
       err instanceof Error ? err.message : "Impossible de mettre à jour le projet.";
     return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const guardError = verifyMutationRequest(request);
+  if (guardError) return guardError;
+
+  try {
+    const { id } = await context.params;
+    if (isRenderActiveInProcess(id) || isCaptureActiveInProcess(id)) {
+      return NextResponse.json(
+        { error: "Impossible de supprimer un projet pendant un rendu ou une capture active." },
+        { status: 409 }
+      );
+    }
+
+    const deleted = await deleteProject(id);
+    if (!deleted) {
+      return NextResponse.json({ error: "Projet introuvable." }, { status: 404 });
+    }
+    return NextResponse.json({ deleted: true, id });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : "Impossible de supprimer le projet.";
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 }

@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { regenerateWordCapture } from "@/lib/scraper/projectRunner";
+import {
+  assertSafePublicHttpUrl,
+  verifyMutationRequest,
+} from "@/lib/security/httpGuards";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const RegenerateSchema = z.object({
   customQuery: z.string().max(240).optional(),
-  customUrl: z.string().url().optional().or(z.literal("")),
+  customUrl: z.string().max(2048).optional().or(z.literal("")),
   newWord: z.string().min(1).max(120).optional(),
 });
 
@@ -15,6 +19,9 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string; wordId: string }> }
 ) {
+  const guardError = verifyMutationRequest(request, { requireJson: true });
+  if (guardError) return guardError;
+
   try {
     const { id, wordId } = await context.params;
     let body: unknown = {};
@@ -32,9 +39,27 @@ export async function POST(
       );
     }
 
+    let safeCustomUrl: string | undefined;
+    if (parsed.data.customUrl?.trim()) {
+      try {
+        const verified = await assertSafePublicHttpUrl(parsed.data.customUrl);
+        safeCustomUrl = verified.toString();
+      } catch (err) {
+        return NextResponse.json(
+          {
+            error:
+              err instanceof Error
+                ? err.message
+                : "URL personnalisée non autorisée.",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
     const project = await regenerateWordCapture(id, wordId, {
       customQuery: parsed.data.customQuery,
-      customUrl: parsed.data.customUrl || undefined,
+      customUrl: safeCustomUrl,
       newWord: parsed.data.newWord,
     });
 

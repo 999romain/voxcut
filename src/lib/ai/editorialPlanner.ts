@@ -562,16 +562,45 @@ function mapLlmPlanToSyncedWords(
   }
 
   const cuts: SyncedWordItem[] = [];
-  for (const c of plan.cuts) {
-    const sIdx = Math.max(0, Math.min(words.length - 1, Math.round(c.startIndex)));
-    const eIdx = Math.max(sIdx, Math.min(words.length - 1, Math.round(c.endIndex)));
+  const usedIds = new Set<string>();
+  let minAllowedIdx = 0;
+
+  for (let cutIdx = 0; cutIdx < plan.cuts.length; cutIdx++) {
+    const c = plan.cuts[cutIdx];
+    if (
+      !c ||
+      typeof c.startIndex !== "number" ||
+      typeof c.endIndex !== "number" ||
+      !Number.isFinite(c.startIndex) ||
+      !Number.isFinite(c.endIndex)
+    ) {
+      continue;
+    }
+
+    const rawStart = Math.round(c.startIndex);
+    const rawEnd = Math.round(c.endIndex);
+    if (rawEnd < minAllowedIdx || rawStart >= words.length) continue;
+
+    const sIdx = Math.max(minAllowedIdx, Math.min(words.length - 1, rawStart));
+    const eIdx = Math.max(sIdx, Math.min(words.length - 1, rawEnd));
+    minAllowedIdx = eIdx + 1;
+
     const first = words[sIdx];
     const last = words[eIdx];
-    const text = (c.text || words.slice(sIdx, eIdx + 1).map((w) => w.word).join(" ")).trim();
+    const text = (
+      typeof c.text === "string" && c.text.trim()
+        ? c.text
+        : words.slice(sIdx, eIdx + 1).map((w) => w.word).join(" ")
+    ).trim();
     if (!text) continue;
 
+    const baseId = usedIds.has(first.id)
+      ? `${first.id}_c${cutIdx}`
+      : first.id;
+    usedIds.add(baseId);
+
     cuts.push({
-      id: first.id,
+      id: baseId,
       word: text,
       start: first.start,
       end: Math.max(first.end, last.end),
@@ -580,13 +609,19 @@ function mapLlmPlanToSyncedWords(
         .slice(sIdx, eIdx + 1)
         .map((w) => w.rawTranscript ?? w.word)
         .join(" "),
-      searchQuery: c.searchQuery?.trim() || undefined,
+      searchQuery:
+        typeof c.searchQuery === "string" && c.searchQuery.trim()
+          ? c.searchQuery.trim().slice(0, 200)
+          : undefined,
     });
   }
 
   if (cuts.length === 0) return null;
   return {
-    theme: plan.theme?.trim() || fallbackTheme,
+    theme:
+      typeof plan.theme === "string" && plan.theme.trim()
+        ? plan.theme.trim().slice(0, 120)
+        : fallbackTheme,
     cuts,
     engine: "gemini",
   };
@@ -615,7 +650,10 @@ async function tryGeminiPlanner(
         signal: AbortSignal.timeout(15000),
       }
     );
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.warn(`[VoxCut Mini IA] Gemini HTTP ${res.status}, fallback local.`);
+      return null;
+    }
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     };
@@ -624,7 +662,8 @@ async function tryGeminiPlanner(
     const parsed = JSON.parse(rawJson) as LlmPlanJson;
     const mapped = mapLlmPlanToSyncedWords(parsed, words, customTheme || "société actualité");
     return mapped ? { ...mapped, engine: "gemini" } : null;
-  } catch {
+  } catch (err) {
+    console.warn("[VoxCut Mini IA] Erreur Gemini, fallback local :", err);
     return null;
   }
 }
@@ -659,7 +698,10 @@ async function tryOpenAiCompatPlanner(
       }),
       signal: AbortSignal.timeout(15000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.warn(`[VoxCut Mini IA] ${provider.toUpperCase()} HTTP ${res.status}, fallback local.`);
+      return null;
+    }
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
@@ -668,7 +710,8 @@ async function tryOpenAiCompatPlanner(
     const parsed = JSON.parse(rawJson) as LlmPlanJson;
     const mapped = mapLlmPlanToSyncedWords(parsed, words, customTheme || "société actualité");
     return mapped ? { ...mapped, engine: provider } : null;
-  } catch {
+  } catch (err) {
+    console.warn(`[VoxCut Mini IA] Erreur ${provider.toUpperCase()}, fallback local :`, err);
     return null;
   }
 }

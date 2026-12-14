@@ -6,6 +6,7 @@ import {
 } from "@/types/project";
 import { inferEditorialTheme, smartSplitPhrase } from "../ai/editorialPlanner";
 import { captureWordFromWeb } from "../scraper/captureService";
+import { trackProjectCapture } from "../scraper/captureTracker";
 import { detectLanguage } from "../scraper/tokenizer";
 import {
   buildCaptureAssetUrl,
@@ -104,6 +105,7 @@ async function captureSyncedWord(
       w.sourceUrl = result.sourceUrl;
       w.sourceTitle = result.sourceTitle;
       w.sourceDomain = result.sourceDomain;
+      w.isSyntheticFallback = result.isSyntheticFallback;
       w.contextSnippet = result.contextSnippet;
       w.triedUrls = result.triedUrls;
       w.capturedAt = result.capturedAt;
@@ -297,8 +299,11 @@ export async function syncAndCaptureSelectedWords(
   });
 
   if (wordsToScrape.length > 0) {
-    void Promise.allSettled(
-      wordsToScrape.map((wid) => captureSyncedWord(projectId, wid))
+    void trackProjectCapture(
+      projectId,
+      Promise.allSettled(
+        wordsToScrape.map((wid) => captureSyncedWord(projectId, wid))
+      )
     );
   }
 

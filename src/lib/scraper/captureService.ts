@@ -1,6 +1,10 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { chromium, type Browser, type BrowserContext } from "playwright";
+import {
+  assertSafePublicHttpUrl,
+  isObviouslyUnsafeUrl,
+} from "@/lib/security/httpGuards";
 import type { WordBoundingBox } from "@/types/project";
 import { cleanPopupsAndOverlays } from "./popupCleaner";
 import { locateAndCenterWord } from "./domLocator";
@@ -41,17 +45,20 @@ async function getSharedBrowser(): Promise<Browser> {
     return globalForBrowser.__voxcutBrowser;
   }
   if (!globalForBrowser.__voxcutBrowserPromise) {
+    const launchArgs = [
+      "--disable-blink-features=AutomationControlled",
+      "--disable-dev-shm-usage",
+      "--font-render-hinting=none",
+    ];
+    // Keep Chromium OS sandbox enabled by default; allow explicit opt-out only for restricted containers
+    if (process.env.VOXCUT_ALLOW_NO_SANDBOX === "1") {
+      launchArgs.push("--no-sandbox", "--disable-setuid-sandbox");
+    }
+
     globalForBrowser.__voxcutBrowserPromise = chromium
       .launch({
         headless: true,
-        args: [
-          "--disable-blink-features=AutomationControlled",
-          "--disable-dev-shm-usage",
-          "--no-sandbox",
-          "--disable-setuid-sandbox",
-          "--disable-gpu-sandbox",
-          "--font-render-hinting=none",
-        ],
+        args: launchArgs,
       })
       .then((browser) => {
         globalForBrowser.__voxcutBrowser = browser;
@@ -102,6 +109,7 @@ export interface CaptureWordOutput {
   sourceUrl: string;
   sourceTitle: string;
   sourceDomain: string;
+  isSyntheticFallback?: boolean;
   contextSnippet: string;
   triedUrls: string[];
   capturedAt: string;
@@ -122,16 +130,23 @@ async function createCleanContext(
       "Accept-Language":
         lang === "fr" ? "fr-FR,fr;q=0.9,en;q=0.6" : "en-US,en;q=0.9,fr;q=0.5",
     },
-    bypassCSP: true,
-    ignoreHTTPSErrors: true,
   });
 
-  // Block ads, trackers, and heavy video/audio streams to speed up page loads
+  // Block ads, trackers, heavy streams, and any private/local SSRF redirect targets
   await context.route("**/*", (route) => {
     const req = route.request();
     const type = req.resourceType();
-    const url = req.url().toLowerCase();
+    const rawUrl = req.url();
+    const url = rawUrl.toLowerCase();
 
+    if (
+      !url.startsWith("data:") &&
+      !url.startsWith("about:") &&
+      !url.startsWith("blob:") &&
+      isObviouslyUnsafeUrl(rawUrl)
+    ) {
+      return route.abort("blockedbyclient");
+    }
     if (type === "media" || type === "websocket") {
       return route.abort();
     }
@@ -176,20 +191,16 @@ export async function captureWordFromWeb(
 
   let candidates: SearchCandidate[] = [];
   if (customUrl?.trim()) {
-    try {
-      const parsed = new URL(customUrl.trim());
-      candidates = [
-        {
-          url: parsed.toString(),
-          title: parsed.hostname,
-          domain: parsed.hostname.replace(/^www\./, ""),
-          provider: "duckduckgo",
-          score: 100,
-        },
-      ];
-    } catch {
-      throw new Error(`URL personnalisée invalide : ${customUrl}`);
-    }
+    const verified = await assertSafePublicHttpUrl(customUrl.trim());
+    candidates = [
+      {
+        url: verified.toString(),
+        title: verified.hostname,
+        domain: verified.hostname.replace(/^www\./, ""),
+        provider: "duckduckgo",
+        score: 100,
+      },
+    ];
   } else {
     candidates = await searchArticlesForWord({
       word,
@@ -224,6 +235,9 @@ export async function captureWordFromWeb(
 
       let context: BrowserContext | null = null;
       try {
+        // Verify DNS & public IP before Chromium navigates to any candidate URL
+        const safeCandidateUrl = await assertSafePublicHttpUrl(candidate.url);
+
         context = await createCleanContext(browser, lang);
         const page = await context.newPage();
 
@@ -233,7 +247,7 @@ export async function captureWordFromWeb(
           });
         });
 
-        const response = await page.goto(candidate.url, {
+        const response = await page.goto(safeCandidateUrl.toString(), {
           waitUntil: "domcontentloaded",
           timeout: 10000,
         });
@@ -521,9 +535,10 @@ export async function captureWordFromWeb(
             metadataFilename,
             bbox: located.bbox,
             matchedText: located.matchedText,
-            sourceUrl: "https://voxcut.local/archive",
-            sourceTitle: `Édition Archive — ${word}`,
-            sourceDomain: "archive.presse",
+            sourceUrl: "",
+            sourceTitle: `Carte éditoriale générée (aucun article web) — ${word}`,
+            sourceDomain: "carte générée",
+            isSyntheticFallback: true,
             contextSnippet: located.contextSnippet,
             triedUrls: Array.from(triedUrls),
             capturedAt,

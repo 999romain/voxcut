@@ -11,24 +11,16 @@ import {
   computeLyricsOverlap,
   transcribeAudioWords,
 } from "@/lib/audio/transcribeService";
+import { verifyMutationRequest } from "@/lib/security/httpGuards";
 import { getAudioDir, loadProject, mutateProject } from "@/lib/storage/projectStore";
+import { MAX_SYNCED_WORDS, SyncedWordItemSchema } from "@/lib/validation/schemas";
 import type { SyncedWordItem } from "@/types/project";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const SyncedWordSchema = z.object({
-  id: z.string().min(1),
-  word: z.string().min(1).max(160),
-  start: z.number().min(0),
-  end: z.number().min(0),
-  selected: z.boolean(),
-  rawTranscript: z.string().optional(),
-  searchQuery: z.string().optional(),
-});
-
 const AudioSyncBodySchema = z.object({
-  syncedWords: z.array(SyncedWordSchema).optional(),
+  syncedWords: z.array(SyncedWordItemSchema).max(MAX_SYNCED_WORDS).optional(),
   referenceLyrics: z.string().max(15000).optional(),
   applyLyricsMatch: z.boolean().optional(),
   groupByLyricsLines: z.boolean().optional(),
@@ -45,6 +37,9 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const guardError = verifyMutationRequest(request, { requireJson: true });
+  if (guardError) return guardError;
+
   try {
     const { id } = await context.params;
     const project = await loadProject(id);
@@ -151,6 +146,9 @@ export async function POST(
     // Update audio preferences & syncedWords
     await mutateProject(id, (p) => {
       p.mode = "audio";
+      if (p.render.status === "done") {
+        p.render = { status: "idle", progress: 0 };
+      }
       p.syncedWords = nextSyncedWords;
       if (refreshedRawWords) {
         p.rawSyncedWords = refreshedRawWords;

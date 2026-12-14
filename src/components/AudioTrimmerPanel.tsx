@@ -57,13 +57,16 @@ export function AudioTrimmerPanel({
   const [language, setLanguage] = useState(audio?.language ?? "fr");
   const [localError, setLocalError] = useState<string | null>(null);
 
+  const audioSourceUrl = audio?.sourceUrl;
+  const audioTrimStart = audio?.trimStartSec;
+  const audioTrimEnd = audio?.trimEndSec;
+  const audioLanguage = audio?.language;
+
   useEffect(() => {
-    if (audio) {
-      setTrimStart(audio.trimStartSec);
-      setTrimEnd(audio.trimEndSec);
-      if (audio.language) setLanguage(audio.language);
-    }
-  }, [audio?.sourceUrl, audio?.trimStartSec, audio?.trimEndSec, audio?.language]);
+    if (audioTrimStart !== undefined) setTrimStart(audioTrimStart);
+    if (audioTrimEnd !== undefined) setTrimEnd(audioTrimEnd);
+    if (audioLanguage) setLanguage(audioLanguage);
+  }, [audioSourceUrl, audioTrimStart, audioTrimEnd, audioLanguage]);
 
   useEffect(() => {
     if (!audio?.sourceUrl || !waveformContainerRef.current) return;

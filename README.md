@@ -53,12 +53,12 @@
   - Bandeau de paroles synchronisé avec la tête de lecture directement sous le Player Remotion (le mot chanté s'allume en direct).
   - Respiration visuelle en **fondu noir texturé** (ou maintien du plan) pendant les intros/pauses/outros, **décalage global (`±250ms`)** et **anticipation Stabilo (`-120ms`)** ajustables en temps réel.
 
-### 3. Scraping Presse HD 100 % Fiable & Auto-Split Playwright
-- Recherche multi-sources sans clé API (**Bing News RSS**, **DuckDuckGo HTML**, **Wikipédia** filtré + **Serper.dev** optionnel) guidée par le thème éditorial.
-- Suppression automatique des bannières cookies/CMP (*Didomi, OneTrust, Quantcast, Cookiebot, Axeptio*, iframes) et overlays fixes.
+### 3. Scraping Presse HD & Auto-Split Playwright
+- Recherche multi-sources sans clé API (**Bing News RSS**, **DuckDuckGo HTML**, **Wikipédia** filtré + **Serper.dev** optionnel) guidée par le thème éditorial, avec protection anti-SSRF (blocage `file://`, loopback, IP privées et résolution DNS).
+- Suppression automatique des bannières cookies/CMP (*Didomi, OneTrust, Quantcast, Cookiebot, Axeptio*, iframes) et overlays fixes dans un contexte Chromium sandboxé.
 - Repérage exact via `TreeWalker` + `Range.getBoundingClientRect()` : exige la **phrase complète sur une seule ligne**, vérifie la visibilité sur toute la chaîne d'ancêtres (exclut carrousels, `<figure>`, `sr-only`) et sonde 3 points via `elementsFromPoint()` pour garantir qu'aucune photo ne masque le texte.
 - Capture master `1440×810` à **`deviceScaleFactor: 3`** (`4320×2430` PNG sans perte) + mini-vignette JPEG (~20 Ko).
-- **Auto-Split intelligent & secours presse d'archive :** redécoupe uniquement les longues phrases introuvables (`≥ 4 mots` ou `≥ 1,55 s`) sur leurs timestamps exacts, et bascule en dernier recours sur une coupure de presse éditoriale locale (`archive.presse`) pour un taux de réussite de **100 %**.
+- **Auto-Split intelligent & carte typographique de secours transparente :** redécoupe uniquement les longues phrases introuvables (`≥ 4 mots` ou `≥ 1,55 s`) sur leurs timestamps exacts ; si aucun article web ne contient l'expression (argot/contractions), génère une carte typographique locale marquée `isSyntheticFallback: true` (le badge de crédit presse est automatiquement masqué sur ces plans pour ne jamais afficher de fausse source).
 
 ### 4. Moteur Vidéo Programmatique Remotion (`30 / 60 fps` accéléré GPU)
 - Verrouillage mathématique **Match-Cut** : chaque mot/groupe surligné reste aligné au pixel près au centre focal d'un plan à l'autre.
@@ -123,6 +123,8 @@ npm run dev                     # Lance le Studio Next.js (Turbopack) sur :3000
 npm run build                   # Build de production Next.js
 npm run start                   # Démarre le build de production
 npm run typecheck               # Vérification TypeScript stricte (tsc --noEmit)
+npm run test                    # Lance les tests unitaires (SSRF, CSRF, alignement, validation)
+npm run lint                    # Vérifie le code avec ESLint
 npm run remotion:studio         # Ouvre les compositions dans Remotion Studio
 npm run capture:test -- "mot"   # Teste Playwright + extraction BBox DOM en CLI
 npm run sfx:generate            # Régénère public/sfx/*.wav procéduralement
@@ -164,3 +166,9 @@ voxcut/
 
 - **[AGENTS.md](./AGENTS.md)** : guide complet pour permettre à n'importe quelle IA (Claude Code, Cursor, Codex, Antigravity, Gemini CLI…) de modifier le projet sans casser les invariants critiques.
 - **[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)** : diagrammes de flux et formules exactes (coordonnées Match-Cut, rastérisation HiDPI, timeline audio avec gestion des silences).
+
+---
+
+## Droits d'auteur & Usage responsable
+
+VoxCut est un outil local de montage créatif distribué sous licence **MIT** ([LICENSE](./LICENSE)). Les articles de presse capturés et les pistes musicales importées restent la propriété de leurs ayants droit respectifs : il appartient à l'utilisateur de vérifier les droits de citation, de reproduction et d'utilisation avant toute publication commerciale ou publique.

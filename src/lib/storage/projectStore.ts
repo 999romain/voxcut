@@ -114,21 +114,53 @@ export async function mutateProject(
   });
 }
 
+export async function deleteProject(projectId: string): Promise<boolean> {
+  return withProjectLock(projectId, async () => {
+    const dir = getProjectDir(projectId);
+    const resolved = path.resolve(dir);
+    if (!resolved.startsWith(path.resolve(PROJECTS_ROOT) + path.sep)) {
+      throw new Error("Chemin de projet invalide.");
+    }
+    try {
+      await fs.access(resolved);
+    } catch {
+      return false;
+    }
+    await fs.rm(resolved, { recursive: true, force: true });
+    return true;
+  });
+}
+
 export async function listRecentProjects(limit = 12): Promise<ProjectData[]> {
   try {
     await fs.mkdir(PROJECTS_ROOT, { recursive: true });
     const entries = await fs.readdir(PROJECTS_ROOT, { withFileTypes: true });
-    const projects: ProjectData[] = [];
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const proj = await loadProject(entry.name);
-      if (proj) projects.push(proj);
-    }
-    projects.sort(
-      (a, b) =>
-        new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+    const dirs = entries.filter((e) => e.isDirectory());
+
+    // Stat project.json mtime first so we only read/parse the newest `limit` projects
+    const withMtime = await Promise.all(
+      dirs.map(async (entry) => {
+        try {
+          const stat = await fs.stat(getProjectJsonPath(entry.name));
+          return { name: entry.name, mtimeMs: stat.mtimeMs };
+        } catch {
+          return null;
+        }
+      })
     );
-    return projects.slice(0, limit);
+
+    const topDirs = withMtime
+      .filter((x): x is { name: string; mtimeMs: number } => x !== null)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+      .slice(0, limit);
+
+    const loaded = await Promise.all(topDirs.map((d) => loadProject(d.name)));
+    return loaded
+      .filter((p): p is ProjectData => p !== null)
+      .sort(
+        (a, b) =>
+          new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+      );
   } catch {
     return [];
   }

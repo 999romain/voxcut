@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import { startProjectMp4Render } from "@/lib/remotion/renderService";
+import {
+  resolveSafeRenderBaseUrl,
+  verifyMutationRequest,
+} from "@/lib/security/httpGuards";
 import { loadProject } from "@/lib/storage/projectStore";
 
 export const runtime = "nodejs";
@@ -21,11 +25,12 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const guardError = verifyMutationRequest(request, { requireJson: true });
+  if (guardError) return guardError;
+
   try {
     const { id } = await context.params;
-    const reqUrl = new URL(request.url);
-    const assetBaseUrl =
-      process.env.VOXCUT_BASE_URL?.trim() || `${reqUrl.protocol}//${reqUrl.host}`;
+    const assetBaseUrl = resolveSafeRenderBaseUrl(request);
 
     await startProjectMp4Render(id, assetBaseUrl);
     const project = await loadProject(id);

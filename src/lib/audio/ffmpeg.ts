@@ -16,34 +16,43 @@ interface FfmpegEnv {
  * compositor binaries (zero external install required) with fallback to PATH.
  */
 function resolveFfmpegTools(): FfmpegEnv {
+  const isWin = process.platform === "win32";
+  const exe = isWin ? ".exe" : "";
   const platformPackages = [
     `compositor-${process.platform}-${process.arch}`,
+    ...(isWin ? ["compositor-win32-x64-msvc"] : []),
     "compositor-darwin-arm64",
     "compositor-darwin-x64",
     "compositor-linux-x64-gnu",
     "compositor-linux-arm64-gnu",
+    "compositor-win32-x64-msvc",
   ];
 
   for (const pkg of platformPackages) {
     const dir = path.join(process.cwd(), "node_modules", "@remotion", pkg);
-    const ffmpegPath = path.join(dir, "ffmpeg");
-    const ffprobePath = path.join(dir, "ffprobe");
+    const ffmpegPath = path.join(dir, `ffmpeg${exe}`);
+    const ffprobePath = path.join(dir, `ffprobe${exe}`);
     if (existsSync(ffmpegPath) && existsSync(ffprobePath)) {
       return {
         ffmpegBin: ffmpegPath,
         ffprobeBin: ffprobePath,
-        env: {
-          ...process.env,
-          DYLD_LIBRARY_PATH: dir,
-          LD_LIBRARY_PATH: dir,
-        },
+        env: isWin
+          ? {
+              ...process.env,
+              PATH: `${dir}${path.delimiter}${process.env.PATH ?? ""}`,
+            }
+          : {
+              ...process.env,
+              DYLD_LIBRARY_PATH: dir,
+              LD_LIBRARY_PATH: dir,
+            },
       };
     }
   }
 
   return {
-    ffmpegBin: "ffmpeg",
-    ffprobeBin: "ffprobe",
+    ffmpegBin: isWin ? "ffmpeg.exe" : "ffmpeg",
+    ffprobeBin: isWin ? "ffprobe.exe" : "ffprobe",
     env: process.env,
   };
 }

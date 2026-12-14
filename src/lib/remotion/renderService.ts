@@ -36,20 +36,37 @@ function resolveRemotionBrowser(): {
   browserExecutable?: string;
   chromeMode: "headless-shell" | "chrome-for-testing";
 } {
-  const remotionHeadless = path.join(
-    process.cwd(),
-    "node_modules",
-    ".remotion",
-    "chrome-headless-shell",
-    "mac-arm64",
-    "chrome-headless-shell-mac-arm64",
-    "chrome-headless-shell"
-  );
-  if (existsSync(remotionHeadless)) {
-    return {
-      browserExecutable: remotionHeadless,
-      chromeMode: "headless-shell",
-    };
+  const platformVariants: Array<{ folder: string; binary: string }> =
+    process.platform === "darwin"
+      ? process.arch === "arm64"
+        ? [{ folder: "mac-arm64", binary: "chrome-headless-shell" }]
+        : [{ folder: "mac-x64", binary: "chrome-headless-shell" }]
+      : process.platform === "win32"
+        ? [
+            { folder: "win64", binary: "chrome-headless-shell.exe" },
+            { folder: "win32", binary: "chrome-headless-shell.exe" },
+          ]
+        : [
+            { folder: "linux64", binary: "chrome-headless-shell" },
+            { folder: "linux-arm64", binary: "chrome-headless-shell" },
+          ];
+
+  for (const variant of platformVariants) {
+    const remotionHeadless = path.join(
+      process.cwd(),
+      "node_modules",
+      ".remotion",
+      "chrome-headless-shell",
+      variant.folder,
+      `chrome-headless-shell-${variant.folder}`,
+      variant.binary
+    );
+    if (existsSync(remotionHeadless)) {
+      return {
+        browserExecutable: remotionHeadless,
+        chromeMode: "headless-shell",
+      };
+    }
   }
 
   try {
@@ -141,32 +158,38 @@ export async function startProjectMp4Render(
   projectId: string,
   assetBaseUrl: string
 ): Promise<void> {
+  // Acquire lock synchronously BEFORE any await to prevent concurrent double-render races
   if (activeRenders.has(projectId)) {
     return;
   }
-
-  const project = await loadProject(projectId);
-  if (!project) {
-    throw new Error("Projet introuvable.");
-  }
-
-  const readyWords = project.words.filter(
-    (w) => w.status === "ready" && w.imageUrl && w.bbox
-  );
-  if (readyWords.length === 0) {
-    throw new Error("Aucune capture prête à rendre.");
-  }
-
   activeRenders.add(projectId);
 
-  await mutateProject(projectId, (p) => {
-    p.render = {
-      status: "bundling",
-      progress: 4,
-      startedAt: new Date().toISOString(),
-      error: undefined,
-    };
-  });
+  let project: Awaited<ReturnType<typeof loadProject>>;
+  try {
+    project = await loadProject(projectId);
+    if (!project) {
+      throw new Error("Projet introuvable.");
+    }
+
+    const readyWords = project.words.filter(
+      (w) => w.status === "ready" && w.imageUrl && w.bbox
+    );
+    if (readyWords.length === 0) {
+      throw new Error("Aucune capture prête à rendre.");
+    }
+
+    await mutateProject(projectId, (p) => {
+      p.render = {
+        status: "bundling",
+        progress: 4,
+        startedAt: new Date().toISOString(),
+        error: undefined,
+      };
+    });
+  } catch (err) {
+    activeRenders.delete(projectId);
+    throw err;
+  }
 
   void (async () => {
     try {

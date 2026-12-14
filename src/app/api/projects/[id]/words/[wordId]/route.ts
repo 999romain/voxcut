@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { verifyMutationRequest } from "@/lib/security/httpGuards";
 import { mutateProject } from "@/lib/storage/projectStore";
 
 export const runtime = "nodejs";
@@ -22,6 +23,9 @@ export async function PATCH(
   request: Request,
   context: { params: Promise<{ id: string; wordId: string }> }
 ) {
+  const guardError = verifyMutationRequest(request, { requireJson: true });
+  if (guardError) return guardError;
+
   try {
     const { id, wordId } = await context.params;
     const body = await request.json();
@@ -44,6 +48,10 @@ export async function PATCH(
           parsed.data.durationOverrideSec === null
             ? undefined
             : parsed.data.durationOverrideSec;
+      }
+      // Invalidate any previously exported MP4 so the user doesn't download a stale render
+      if (p.render.status === "done") {
+        p.render = { status: "idle", progress: 0 };
       }
     });
 

@@ -2,36 +2,46 @@
   "name": "voxcut",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  },
   "scripts": {
     "dev": "next dev --turbopack",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test \"src/**/*.test.ts\"",
+    "lint": "eslint src scripts",
     "remotion:studio": "npx remotion studio src/remotion/index.ts",
     "capture:test": "tsx scripts/test-capture.ts",
     "sfx:generate": "tsx scripts/generate-sfx.ts"
   },
   "dependencies": {
-    "@remotion/bundler": "4.0.300",
-    "@remotion/install-whisper-cpp": "^4.0.549",
-    "@remotion/player": "4.0.300",
-    "@remotion/renderer": "4.0.300",
+    "@remotion/bundler": "4.0.549",
+    "@remotion/install-whisper-cpp": "4.0.549",
+    "@remotion/player": "4.0.549",
+    "@remotion/renderer": "4.0.549",
     "lucide-react": "^0.511.0",
     "next": "^15.3.3",
     "playwright": "^1.52.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "remotion": "4.0.300",
+    "remotion": "4.0.549",
     "wavesurfer.js": "^8.1.2",
-    "zod": "^3.25.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@tailwindcss/postcss": "^4.1.0",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "tailwindcss": "^4.1.0",
     "tsx": "^4.19.0",
-    "typescript": "^5.8.0"
+    "typescript": "^5.8.0",
+    "typescript-eslint": "^8.75.0"
   }
 }

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { trimAudioSegment } from "@/lib/audio/ffmpeg";
 import { transcribeAudioWords } from "@/lib/audio/transcribeService";
 import { inferEditorialTheme } from "@/lib/ai/editorialPlanner";
+import { verifyMutationRequest } from "@/lib/security/httpGuards";
 import {
   buildAudioAssetUrl,
   getAudioDir,
@@ -26,6 +27,9 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const guardError = verifyMutationRequest(request, { requireJson: true });
+  if (guardError) return guardError;
+
   try {
     const { id } = await context.params;
     const project = await loadProject(id);
@@ -112,6 +116,9 @@ export async function POST(
       p.syncedWords = transcription.words;
       p.rawSyncedWords = transcription.words;
       p.aiPlan = undefined;
+      if (p.render.status === "done") {
+        p.render = { status: "idle", progress: 0 };
+      }
       if (transcription.words.length > 0) {
         p.inputText = transcription.words.map((w) => w.word).join(" ");
         if (!p.settings.editorialTheme?.trim()) {

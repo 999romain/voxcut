@@ -5,14 +5,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  Link2,
   Loader2,
-  Play,
-  Scissors,
-  Search,
   Sparkles,
-  Volume2,
-  Wand2,
 } from "lucide-react";
 import {
   alignAndGroupByLyricsLines,
@@ -29,14 +23,12 @@ import type {
   AudioTrackConfig,
   SyncedWordItem,
 } from "@/types/project";
-
-interface LrclibHit {
-  id: number;
-  trackName: string;
-  artistName: string;
-  plainLyrics?: string;
-  syncedLyrics?: string;
-}
+import { AudioTimingControls } from "./sync/AudioTimingControls";
+import {
+  LrclibSearchDrawer,
+  type LrclibHit,
+} from "./sync/LrclibSearchDrawer";
+import { SyncedWordRow } from "./sync/SyncedWordRow";
 
 interface SyncedWordsEditorProps {
   projectId: string;
@@ -540,153 +532,58 @@ export function SyncedWordsEditor({
 
           {/* Optional Lyrics & LRCLIB Drawer */}
           {showLyricsDrawer && (
-            <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/45 p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-zinc-300">
-                  Paroles exactes (corrige l&apos;orthographe Whisper / rap / noms propres)
-                </span>
-                <label className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-                  <span>Max mots / ligne :</span>
-                  <select
-                    value={maxWordsPerLine}
-                    onChange={(e) =>
-                      setMaxWordsPerLine(parseInt(e.target.value, 10))
-                    }
-                    className="rounded border border-white/10 bg-zinc-950 px-1.5 py-0.5 text-zinc-200 outline-none"
-                  >
-                    <option value={2}>2</option>
-                    <option value={3}>3</option>
-                    <option value={4}>4</option>
-                    <option value={6}>6</option>
-                  </select>
-                </label>
-              </div>
-
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={lrclibQuery}
-                  onChange={(e) => setLrclibQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      void handleSearchLrclib();
-                    }
-                  }}
-                  placeholder="Rechercher un titre sur LRCLIB (ex: Orelsan Basique)…"
-                  className="flex-1 rounded-lg border border-white/10 bg-zinc-950 px-2.5 py-1.5 text-xs text-zinc-100 outline-none focus:border-white/25"
-                />
-                <button
-                  type="button"
-                  disabled={isSearchingLyrics || !lrclibQuery.trim()}
-                  onClick={handleSearchLrclib}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-3 py-1.5 text-xs text-zinc-200 hover:bg-white/[0.12] disabled:opacity-40"
-                >
-                  {isSearchingLyrics ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Search className="h-3.5 w-3.5" />
-                  )}
-                  LRCLIB
-                </button>
-              </div>
-
-              {lrclibResults.length > 0 && (
-                <div className="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-white/[0.06] bg-zinc-950 p-1.5">
-                  {lrclibResults.map((hit) => (
-                    <div
-                      key={hit.id}
-                      className="flex items-center justify-between gap-2 rounded px-2 py-1 text-xs text-zinc-300 hover:bg-white/[0.06]"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLyricsInput(hit.plainLyrics || "");
-                          setLrclibResults([]);
-                        }}
-                        className="min-w-0 flex-1 truncate text-left"
-                      >
-                        <span className="font-medium text-zinc-100">
-                          {hit.trackName}
-                        </span>
-                        <span className="ml-2 text-[11px] text-zinc-500">
-                          {hit.artistName}
-                        </span>
-                      </button>
-                      {hit.syncedLyrics && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const synced = parseSyncedLrcToWords(
-                              hit.syncedLyrics!,
-                              audio.trimStartSec,
-                              audio.trimEndSec
-                            );
-                            if (synced.length > 0) {
-                              setItems(synced);
-                              const excerpt = extractLrcExcerptPlainText(
-                                hit.syncedLyrics!,
-                                audio.trimStartSec,
-                                audio.trimEndSec
-                              );
-                              setLyricsInput(excerpt || hit.plainLyrics || "");
-                              setLrclibResults([]);
-                              setShowLyricsDrawer(false);
-                              setLocalActionFeedback(
-                                `Synchro LRCLIB importée (${synced.length} mots pour ${audio.trimStartSec.toFixed(1)}s → ${audio.trimEndSec.toFixed(1)}s). Cliquez « Découpage Mini IA » ou « Appliquer timings ».`
-                              );
-                            } else {
-                              setLyricsInput(hit.plainLyrics || "");
-                              setLrclibResults([]);
-                            }
-                          }}
-                          className="shrink-0 rounded border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
-                        >
-                          ⚡ Synchro exacte
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <textarea
-                rows={3}
-                value={lyricsInput}
-                onChange={(e) => setLyricsInput(e.target.value)}
-                placeholder="Collez les paroles de votre extrait ici…"
-                className="w-full resize-none rounded-lg border border-white/10 bg-zinc-950 p-2.5 text-xs leading-relaxed text-zinc-100 placeholder-zinc-600 outline-none focus:border-white/30"
-              />
-
-              <div className="flex flex-wrap justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={isSaving || !lyricsInput.trim()}
-                  onClick={() =>
-                    void pushSync({
-                      applyLyricsMatch: true,
-                      groupByLyricsLines: false,
-                    })
-                  }
-                  className="rounded-lg border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/[0.12] disabled:opacity-40"
-                >
-                  Corriger orthographe
-                </button>
-                <button
-                  type="button"
-                  disabled={isSaving || !lyricsInput.trim()}
-                  onClick={() =>
-                    void pushSync({
-                      applyLyricsMatch: true,
-                      groupByLyricsLines: true,
-                    })
-                  }
-                  className="rounded-lg bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-white disabled:opacity-40"
-                >
-                  Corriger &amp; Grouper par lignes
-                </button>
-              </div>
-            </div>
+            <LrclibSearchDrawer
+              lyricsInput={lyricsInput}
+              maxWordsPerLine={maxWordsPerLine}
+              lrclibQuery={lrclibQuery}
+              lrclibResults={lrclibResults}
+              isSearchingLyrics={isSearchingLyrics}
+              isSaving={isSaving}
+              onChangeLyrics={setLyricsInput}
+              onChangeMaxWordsPerLine={setMaxWordsPerLine}
+              onChangeLrclibQuery={setLrclibQuery}
+              onSearchLrclib={() => void handleSearchLrclib()}
+              onPickPlainHit={(hit) => {
+                setLyricsInput(hit.plainLyrics || "");
+                setLrclibResults([]);
+              }}
+              onPickSyncedHit={(hit) => {
+                const synced = parseSyncedLrcToWords(
+                  hit.syncedLyrics!,
+                  audio.trimStartSec,
+                  audio.trimEndSec
+                );
+                if (synced.length > 0) {
+                  setItems(synced);
+                  const excerpt = extractLrcExcerptPlainText(
+                    hit.syncedLyrics!,
+                    audio.trimStartSec,
+                    audio.trimEndSec
+                  );
+                  setLyricsInput(excerpt || hit.plainLyrics || "");
+                  setLrclibResults([]);
+                  setShowLyricsDrawer(false);
+                  setLocalActionFeedback(
+                    `Synchro LRCLIB importée (${synced.length} mots pour ${audio.trimStartSec.toFixed(1)}s → ${audio.trimEndSec.toFixed(1)}s). Cliquez « Découpage Mini IA » ou « Appliquer timings ».`
+                  );
+                } else {
+                  setLyricsInput(hit.plainLyrics || "");
+                  setLrclibResults([]);
+                }
+              }}
+              onApplySpellingOnly={() =>
+                void pushSync({
+                  applyLyricsMatch: true,
+                  groupByLyricsLines: false,
+                })
+              }
+              onApplyAndGroupLines={() =>
+                void pushSync({
+                  applyLyricsMatch: true,
+                  groupByLyricsLines: true,
+                })
+              }
+            />
           )}
 
           {/* Editorial Theme + Auto-Split Bar */}
@@ -752,294 +649,58 @@ export function SyncedWordsEditor({
             {items.map((item, idx) => {
               const nextSelected = items.slice(idx + 1).find((x) => x.selected);
               const totalDur = audio.trimmedDurationSec ?? item.end;
-              const nextStart = nextSelected?.start ?? totalDur;
-              const vocalDur = Math.max(0.05, item.end - item.start);
-              const gapAfter = item.selected ? nextStart - item.end : 0;
-              const hasSilenceAfter =
-                item.selected && gapAfter >= silenceThresholdSec;
-              const isFast = nextStart - item.start < 0.32;
-              const wordCount = item.word
-                .trim()
-                .split(/\s+/)
-                .filter(Boolean).length;
-
               return (
-                <React.Fragment key={item.id}>
-                  <div
-                    className={`flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1.5 transition ${
-                      item.selected
-                        ? "border-white/[0.09] bg-white/[0.03]"
-                        : "border-white/[0.03] bg-black/25 opacity-40"
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={item.selected}
-                      onChange={(e) =>
-                        updateItem(item.id, { selected: e.target.checked })
-                      }
-                      className="h-3.5 w-3.5 cursor-pointer accent-[#FFE838]"
-                    />
-
-                    <button
-                      type="button"
-                      title="Écouter ce passage"
-                      onClick={() => playWordSnippet(item)}
-                      className="rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
-                    >
-                      <Play className="h-3 w-3" />
-                    </button>
-
-                    <input
-                      type="text"
-                      value={item.word}
-                      onChange={(e) =>
-                        updateItem(item.id, { word: e.target.value })
-                      }
-                      className="min-w-[140px] flex-1 rounded border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-medium text-zinc-100 outline-none focus:border-white/20 focus:bg-zinc-950"
-                    />
-
-                    <div className="flex items-center gap-1 font-mono text-[11px]">
-                      <input
-                        type="number"
-                        step={0.05}
-                        min={0}
-                        value={item.start}
-                        onChange={(e) =>
-                          updateItem(item.id, {
-                            start: Math.max(0, parseFloat(e.target.value) || 0),
-                          })
-                        }
-                        className="w-15 rounded border border-white/10 bg-zinc-950 px-1.5 py-0.5 text-right text-zinc-200 outline-none focus:border-white/30"
-                      />
-                      <span className="text-zinc-600">→</span>
-                      <input
-                        type="number"
-                        step={0.05}
-                        min={item.start}
-                        value={item.end}
-                        onChange={(e) =>
-                          updateItem(item.id, {
-                            end: Math.max(
-                              item.start + 0.05,
-                              parseFloat(e.target.value) || item.start + 0.2
-                            ),
-                          })
-                        }
-                        className="w-15 rounded border border-white/10 bg-zinc-950 px-1.5 py-0.5 text-right text-zinc-200 outline-none focus:border-white/30"
-                      />
-                      <span
-                        className={`w-11 text-right text-[10px] ${
-                          isFast ? "text-amber-400" : "text-emerald-400/80"
-                        }`}
-                      >
-                        {vocalDur.toFixed(2)}s
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1">
-                      {wordCount > 1 && (
-                        <button
-                          type="button"
-                          title="Diviser ce groupe"
-                          onClick={() => splitAtIndex(idx)}
-                          className="rounded border border-white/10 bg-white/[0.04] p-1 text-zinc-300 hover:bg-white/[0.12]"
-                        >
-                          <Scissors className="h-2.5 w-2.5" />
-                        </button>
-                      )}
-                      {idx < items.length - 1 && (
-                        <button
-                          type="button"
-                          title="Fusionner avec le suivant"
-                          onClick={() => mergeWithNext(idx)}
-                          className="inline-flex items-center gap-0.5 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-white/[0.12]"
-                        >
-                          <Link2 className="h-2.5 w-2.5" />+
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {hasSilenceAfter && (
-                    <div className="flex items-center justify-between rounded-md border border-dashed border-sky-400/25 bg-sky-400/[0.05] px-2.5 py-1 font-mono text-[10px] text-sky-300/90">
-                      <span>
-                        ⏸ {nextSelected ? "Pause instrumentale" : "Outro"} ·{" "}
-                        {item.end.toFixed(2)}s → {nextStart.toFixed(2)}s (
-                        {gapAfter.toFixed(2)}s)
-                      </span>
-                      <span>
-                        {silenceMode === "fade"
-                          ? "Fondu texturé"
-                          : "Plan maintenu"}
-                      </span>
-                    </div>
-                  )}
-                </React.Fragment>
+                <SyncedWordRow
+                  key={item.id}
+                  item={item}
+                  index={idx}
+                  totalCount={items.length}
+                  nextSelectedStart={nextSelected?.start ?? null}
+                  totalDurationSec={totalDur}
+                  silenceThresholdSec={silenceThresholdSec}
+                  silenceMode={silenceMode}
+                  onPlaySnippet={playWordSnippet}
+                  onUpdate={updateItem}
+                  onSplit={splitAtIndex}
+                  onMergeWithNext={mergeWithNext}
+                />
               );
             })}
           </div>
 
-          {/* Live Precision Sync & Silence Behavior Controls */}
-          <div className="grid gap-3 rounded-xl border border-white/[0.06] bg-black/30 p-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="block">
-              <div className="mb-1 flex justify-between text-[11px] text-zinc-400">
-                <span>Décalage global</span>
-                <span className="font-mono text-zinc-200">
-                  {syncOffsetMs > 0 ? "+" : ""}
-                  {syncOffsetMs}ms
-                </span>
-              </div>
-              <input
-                type="range"
-                min={-250}
-                max={250}
-                step={10}
-                value={syncOffsetMs}
-                onChange={(e) => {
-                  const val = parseInt(e.target.value, 10);
-                  setSyncOffsetMs(val);
-                  onUpdateAudioTimingLive({ syncOffsetMs: val });
-                }}
-                className="w-full"
-              />
-            </label>
-
-            <label className="block">
-              <div className="mb-1 flex justify-between text-[11px] text-zinc-400">
-                <span>Anticipation Stabilo</span>
-                <span className="font-mono text-zinc-200">
-                  -{anticipationMs}ms
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={180}
-                step={5}
-                value={anticipationMs}
-                onChange={(e) => {
-                  const val = parseInt(e.target.value, 10);
-                  setAnticipationMs(val);
-                  onUpdateAudioTimingLive({ highlightAnticipationMs: val });
-                }}
-                className="w-full"
-              />
-            </label>
-
-            <label className="block">
-              <div className="mb-1 flex justify-between text-[11px] text-zinc-400">
-                <span>Seuil vide / pause</span>
-                <span className="font-mono text-zinc-200">
-                  {silenceThresholdSec.toFixed(2)}s
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0.2}
-                max={1.5}
-                step={0.05}
-                value={silenceThresholdSec}
-                onChange={(e) => {
-                  const val = parseFloat(e.target.value);
-                  setSilenceThresholdSec(val);
-                  onUpdateAudioTimingLive({ silenceThresholdSec: val });
-                }}
-                className="w-full"
-              />
-            </label>
-
-            <div className="flex flex-col justify-between gap-1.5">
-              <span className="text-[11px] text-zinc-400">
-                Pendant les vides
-              </span>
-              <div className="grid grid-cols-2 gap-1 rounded-md border border-white/10 bg-zinc-950 p-0.5 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSilenceMode("fade");
-                    onUpdateAudioTimingLive({ silenceMode: "fade" });
-                  }}
-                  className={`rounded py-1 font-medium transition ${
-                    silenceMode === "fade"
-                      ? "bg-white/15 text-white"
-                      : "text-zinc-500 hover:text-zinc-300"
-                  }`}
-                >
-                  Fondu noir
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSilenceMode("hold");
-                    onUpdateAudioTimingLive({ silenceMode: "hold" });
-                  }}
-                  className={`rounded py-1 font-medium transition ${
-                    silenceMode === "hold"
-                      ? "bg-white/15 text-white"
-                      : "text-zinc-500 hover:text-zinc-300"
-                  }`}
-                >
-                  Maintenir
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Footer: Volume + Launch Captures CTA */}
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/[0.07] pt-3">
-            <label className="flex items-center gap-2 text-xs text-zinc-400">
-              <Volume2 className="h-3.5 w-3.5" />
-              <span>Volume piste</span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={volume}
-                onChange={(e) => {
-                  const val = parseFloat(e.target.value);
-                  setVolume(val);
-                  onUpdateAudioTimingLive({ volume: val });
-                }}
-                className="w-24"
-              />
-              <span className="w-9 font-mono text-zinc-200">
-                {Math.round(volume * 100)}%
-              </span>
-            </label>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={isSaving}
-                onClick={() => void pushSync({ captureNow: false })}
-                className="rounded-lg border border-white/10 bg-white/[0.05] px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-white/[0.12] disabled:opacity-40"
-              >
-                Appliquer timings
-              </button>
-
-              <button
-                type="button"
-                disabled={isSaving || isScraping || selectedCount === 0}
-                onClick={() => void pushSync({ captureNow: true })}
-                className="inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold text-black shadow-lg transition hover:brightness-105 disabled:cursor-not-allowed disabled:opacity-45"
-                style={{ backgroundColor: highlighterColor }}
-              >
-                {isSaving || isScraping ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Capture Playwright…
-                  </>
-                ) : (
-                  <>
-                    <Wand2 className="h-3.5 w-3.5" />
-                    Lancer les {selectedCount} captures presse
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
+          <AudioTimingControls
+            syncOffsetMs={syncOffsetMs}
+            anticipationMs={anticipationMs}
+            silenceThresholdSec={silenceThresholdSec}
+            silenceMode={silenceMode}
+            volume={volume}
+            selectedCount={selectedCount}
+            highlighterColor={highlighterColor}
+            isSaving={isSaving}
+            isScraping={isScraping}
+            onChangeSyncOffsetMs={(val) => {
+              setSyncOffsetMs(val);
+              onUpdateAudioTimingLive({ syncOffsetMs: val });
+            }}
+            onChangeAnticipationMs={(val) => {
+              setAnticipationMs(val);
+              onUpdateAudioTimingLive({ highlightAnticipationMs: val });
+            }}
+            onChangeSilenceThresholdSec={(val) => {
+              setSilenceThresholdSec(val);
+              onUpdateAudioTimingLive({ silenceThresholdSec: val });
+            }}
+            onChangeSilenceMode={(mode) => {
+              setSilenceMode(mode);
+              onUpdateAudioTimingLive({ silenceMode: mode });
+            }}
+            onChangeVolume={(val) => {
+              setVolume(val);
+              onUpdateAudioTimingLive({ volume: val });
+            }}
+            onApplyTimingsOnly={() => void pushSync({ captureNow: false })}
+            onLaunchCaptures={() => void pushSync({ captureNow: true })}
+          />
         </div>
       )}
     </section>

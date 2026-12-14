@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { planEditorialCuts } from "@/lib/ai/editorialPlanner";
+import { verifyMutationRequest } from "@/lib/security/httpGuards";
 import { loadProject, mutateProject } from "@/lib/storage/projectStore";
 
 export const runtime = "nodejs";
@@ -15,6 +16,9 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const guardError = verifyMutationRequest(request, { requireJson: true });
+  if (guardError) return guardError;
+
   try {
     const { id } = await context.params;
     const project = await loadProject(id);
@@ -75,6 +79,9 @@ export async function POST(
     const updated = await mutateProject(id, (p) => {
       p.syncedWords = plan.cuts;
       p.settings.editorialTheme = plan.theme;
+      if (p.render.status === "done") {
+        p.render = { status: "idle", progress: 0 };
+      }
       if (p.audio && parsed.data.referenceLyrics !== undefined) {
         p.audio.referenceLyrics = parsed.data.referenceLyrics;
       }

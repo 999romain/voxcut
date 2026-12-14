@@ -50,8 +50,9 @@ All API routes run with `export const runtime = "nodejs"` and `export const dyna
 | --- | --- |
 | `GET /api/projects` | Lists the 12 most recently updated local projects. |
 | `POST /api/projects` | Creates a Text/BPM project and launches Playwright captures asynchronously. |
-| `GET /api/projects/[id]` | Fetches project JSON; auto-recovers orphaned `"bundling"`/`"rendering"` jobs after dev reloads. |
-| `PATCH /api/projects/[id]` | Updates `project.settings` (format, BPM, highlighter, theme, autoSplitOnFail, etc.). |
+| `GET /api/projects/[id]` | Fetches project JSON; auto-recovers orphaned `"bundling"`/`"rendering"` AND orphaned `"pending"`/`"capturing"` jobs after dev reloads. |
+| `PATCH /api/projects/[id]` | Updates `project.settings` (format, fps, BPM 45–160, highlighter, theme, autoSplitOnFail, etc.) and invalidates stale `"done"` renders. |
+| `DELETE /api/projects/[id]` | Permanently deletes a project directory (`captures`, `audio`, `renders`, `project.json`) when no job is actively running. |
 | `PATCH /api/projects/[id]/words/[wordId]` | Persists per-word framing (`zoom`, `offsetX`, `offsetY`, `bboxPadX`, `bboxPadY`) & duration override. |
 | `POST /api/projects/[id]/words/[wordId]/regenerate` | Re-scrapes one word skipping `triedUrls`, or using a custom query/URL. |
 | `POST /api/projects/[id]/render` | Triggers background `@remotion/renderer` H.264 60 fps MP4 export. |
@@ -107,9 +108,14 @@ These are real bugs already encountered and fixed in this codebase. **Preserve e
    - Keep `white-space: nowrap` around the target phrase in the `archive.presse` broadsheet fallback in `captureService.ts`.
 
 10. **Keep `remotion` package versions pinned identically:**
-    - `remotion`, `@remotion/player`, `@remotion/renderer`, and `@remotion/bundler` MUST share the exact same version (`4.0.300`) in `package.json`.
+    - `remotion`, `@remotion/player`, `@remotion/renderer`, `@remotion/bundler`, and `@remotion/install-whisper-cpp` MUST share the exact same version (`4.0.549`) in `package.json`.
 
-11. **DO NOT run `npm run build` while `npm run dev` is running:**
+11. **Keep SSRF, CSRF & synthetic fallback guards intact:**
+    - Never bypass `assertSafePublicHttpUrl` / `fetchPublicBinaryWithLimit` on remote audio URLs or Playwright `customUrl`/search navigations, and keep Chromium OS sandbox enabled by default.
+    - Keep `verifyMutationRequest` on every mutating `POST`/`PATCH`/`DELETE` route.
+    - Never show a press source badge (`showSourceBadge`) when `capture.isSyntheticFallback` is true.
+
+12. **DO NOT run `npm run build` while `npm run dev` is running:**
     - It overwrites `.next/` under the active dev server and causes `ENOENT: .next/routes-manifest.json`. Use `npm run typecheck` for verification during dev; only run `npm run build` when the dev server is stopped.
 
 ---

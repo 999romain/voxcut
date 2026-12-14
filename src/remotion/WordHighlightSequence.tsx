@@ -619,8 +619,11 @@ export const WordHighlightSequence: React.FC<WordHighlightSequenceProps> = ({
         />
       )}
 
-      {/* Optional subtle documentary source badge */}
-      {settings.showSourceBadge && capture.sourceDomain && (
+      {/* Optional subtle documentary source badge (never shown on synthetic fallback cards) */}
+      {settings.showSourceBadge &&
+        capture.sourceDomain &&
+        !capture.isSyntheticFallback &&
+        capture.sourceDomain !== "archive.presse" && (
         <div
           style={{
             position: "absolute",
