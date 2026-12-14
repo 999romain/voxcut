@@ -1,6 +1,6 @@
 {
   "name": "voxcut",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Studio de montage vidéo documentaire match-cut d'articles de presse synchronisé sur texte ou musique",
   "author": "999romain",
   "main": "electron/main.cjs",
